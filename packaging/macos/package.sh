@@ -115,12 +115,18 @@ ditto "$APP" "$STAGE/chieOS Photo.app"
 ln -s /Applications "$STAGE/Applications"
 # Include the release notes beside the application.
 cp "$RELEASE_NOTES" "$STAGE/Release Notes.md"
-rm -f "$DMG" "$WORK/raw.dmg"
-# makehybrid + convert builds the image without attaching a device, unlike `create -srcfolder`,
-# which is flaky on CI runners ("Resource busy") and hangs in sandboxed sessions.
-hdiutil makehybrid -hfs -hfs-volume-name "chieOS Photo" -hfs-openfolder "$STAGE" -o "$WORK/raw.dmg" "$STAGE"
-hdiutil convert "$WORK/raw.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG"
-rm -f "$WORK/raw.dmg"
+rm -f "$DMG"
+# The staged copy must still pass deep strict verification before it goes into the image.
+codesign --verify --strict --deep --verbose=2 "$STAGE/chieOS Photo.app"
+# `create -srcfolder` copies files as they are. Do not use `makehybrid -hfs`: it stamps Finder
+# information on every file, which breaks the app's strict signature check inside the DMG.
+# `create` can fail transiently with "Resource busy", so it is retried.
+for attempt in 1 2 3; do
+  hdiutil create -volname "chieOS Photo" -fs HFS+ -format UDZO -imagekey zlib-level=9 \
+    -srcfolder "$STAGE" -ov -o "$DMG" && break
+  [[ "$attempt" = 3 ]] && { echo "error: hdiutil create failed" >&2; exit 1; }
+  sleep 5
+done
 sign "$DMG"
 codesign --verify --strict --verbose=2 "$DMG"
 notarize "$DMG"

@@ -135,6 +135,25 @@ done
 # ---- DMG ---------------------------------------------------------------------------------------
 echo "==> $(basename "$DMG")"
 codesign --verify --strict --verbose=2 "$DMG"
+# The app as shipped inside the image: deep strict signature (no Finder information or other
+# metadata on bundle files), and Gatekeeper and the ticket when signing is required.
+MOUNT="$WORK/mnt"
+mkdir -p "$MOUNT"
+if hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MOUNT" "$DMG" >/dev/null; then
+  INNER="$MOUNT/chieOS Photo.app"
+  if [[ -d "$INNER" ]]; then
+    codesign --verify --strict --deep --verbose=2 "$INNER" \
+      || fail "the app inside the DMG fails deep strict signature verification"
+    if [[ "$STRICT" = 1 ]]; then
+      assess --assess --type execute -vv "$INNER" || fail "Gatekeeper rejects the app inside the DMG"
+    fi
+  else
+    fail "the DMG has no chieOS Photo.app"
+  fi
+  hdiutil detach "$MOUNT" >/dev/null || hdiutil detach -force "$MOUNT" >/dev/null || true
+else
+  fail "could not mount the DMG to check the app inside it"
+fi
 if [[ "$STRICT" = 1 ]]; then
   validate_staple "$DMG" || fail "no notarization ticket stapled to the DMG"
   assess --assess --type open --context context:primary-signature -vv "$DMG" \

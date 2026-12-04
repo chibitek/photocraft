@@ -145,6 +145,13 @@ fn persist_access_decision(state: &mut SecureState, denied: bool, latch: &Atomic
     Ok(())
 }
 
+/// Whether this process has refused or dropped access (sign-out, a refusal, a failed or
+/// partial account change) since access was last verified online. Cheap: reads one flag and
+/// never touches the Keychain, so a cached editing approval can consult it on every edit.
+pub fn access_denied_in_process() -> bool {
+    PROCESS_DENIED.load(Ordering::SeqCst)
+}
+
 fn check_process_denial(latch: &AtomicBool) -> Result<()> {
     if latch.load(Ordering::SeqCst) { Err(Error::Denied) } else { Ok(()) }
 }

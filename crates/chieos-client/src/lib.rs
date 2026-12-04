@@ -7,7 +7,7 @@
 mod crypto;
 mod policy;
 mod storage;
-pub use storage::{SecureState, offline_access};
+pub use storage::{SecureState, access_denied_in_process, offline_access};
 #[cfg(target_os = "macos")]
 mod client;
 #[cfg(target_os = "macos")]
