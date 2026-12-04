@@ -3,20 +3,24 @@ use crate::{
     random_nonce, verify_rs256,
 };
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Owned by one background worker, never shared with the rendering thread.
 pub struct Client {
     agent: ureq::Agent,
     state: SecureState,
     pending: Option<Pkce>,
+    clock: fn() -> i64,
 }
 
 impl Client {
+    pub fn has_session(&self) -> bool {
+        !self.state.durable_session.is_empty()
+    }
     pub fn open(now: i64) -> Result<Self> {
         let agent =
             ureq::Agent::config_builder().max_redirects(0).http_status_as_error(false).timeout_global(Some(Duration::from_secs(45))).build().new_agent();
-        Ok(Self { agent, state: SecureState::load(now)?, pending: None })
+        Ok(Self { agent, state: SecureState::load(now)?, pending: None, clock: wall_clock })
     }
 
     pub fn sign_in_url(&mut self, provider: &str) -> Result<String> {
@@ -38,7 +42,9 @@ impl Client {
         let exchange = self.pending.take().ok_or(Error::Invalid)?.exchange(callback)?;
         let response = self.post("/auth/native/exchange", &exchange, false, None)?;
         self.accept_session(&response, now)?;
+        let now = self.current_time(now)?;
         self.enroll(now)?;
+        let now = self.current_time(now)?;
         self.renew(now)
     }
 
@@ -57,10 +63,12 @@ impl Client {
         if response["token_type"] != "Bearer" {
             return Err(Error::Invalid);
         }
-        // Keep the rotated credential even if verification below fails, so a key-fetch
-        // outage past Stiki's reuse grace cannot strand a revoked one and deny offline use.
-        self.state.stage_rotation(durable, SecureState::save)?;
+        // The HTTPS refresh response has already rotated this credential. Retain it
+        // before fetching keys, without accepting any unverified access claims.
+        self.state.durable_session = durable.into();
+        self.state.save()?;
         let jwks = self.fetch_keys()?;
+        let now = self.current_time(now)?;
         let claims = verify_rs256(access, &jwks, None)?;
         if claims["iss"] != "auth.chibitek.com"
             || claims["native_app"] != APP
@@ -74,10 +82,11 @@ impl Client {
         let identity = Identity { user: string(&claims, "sub")?.into(), organization: string(&claims, "org_id")?.into() };
         if self.state.binding.as_ref().is_some_and(|b| b.identity != identity) {
             self.state.lease.clear();
-            self.state.denied = true;
+            self.state.refuse(SecureState::save)?;
         }
         self.state.binding = Some(LeaseBinding { identity, installation: self.state.installation.clone(), key: self.state.key_id.clone() });
         self.state.access_token = access.into();
+        self.state.durable_session = durable.into();
         self.state.jwks = jwks;
         self.state.save()
     }
@@ -88,6 +97,7 @@ impl Client {
     }
 
     pub fn sign_out(&mut self) -> Result<()> {
+        self.pending = None;
         let result = self.post("/auth/native/logout", &json!({"durable_session":self.state.durable_session}), false, None);
         self.state.clear_session();
         self.state.save()?;
@@ -137,6 +147,7 @@ impl Client {
             return verify;
         }
         let challenge = self.challenge()?;
+        let now = self.current_time(now)?;
         let b = self.binding()?;
         let text = format!(
             "stiki.native-install-enroll.v1\n{}\n{APP}\n{}\n{}\n{}\n{}",
@@ -154,7 +165,7 @@ impl Client {
     }
 
     pub fn verify_installation(&mut self, now: i64) -> Result<()> {
-        self.advance_clock(now)?;
+        let now = self.current_time(now)?;
         let issued = chrono::DateTime::from_timestamp(now, 0).ok_or(Error::Clock)?.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let nonce = random_nonce()?;
         let b = self.binding()?;
@@ -177,6 +188,7 @@ impl Client {
 
     fn lease_request(&mut self, now: i64, purpose: &str) -> Result<Value> {
         let challenge = self.challenge()?;
+        let now = self.current_time(now)?;
         let b = self.binding()?;
         let mut claims = b.proof(now, string(&challenge, "challenge")?, purpose);
         if purpose == "online-verify" {
@@ -190,12 +202,7 @@ impl Client {
     }
 
     pub fn renew(&mut self, now: i64) -> Result<i64> {
-        let previous = self.state.high_water;
-        self.state.high_water = previous.max(now);
-        self.state.save()?;
-        if now < previous {
-            return Err(Error::Clock);
-        }
+        let now = self.current_time(now)?;
         let body = self.lease_request(now, "issue")?;
         let response = self.post("/api/chieos/lease", &body, true, None)?;
         if response["jwks_url"] != format!("{ORIGIN}/api/jwks") {
@@ -203,6 +210,8 @@ impl Client {
         }
         let lease = string(&response, "lease")?;
         let jwks = self.fetch_keys()?;
+        let now = self.current_time(now)?;
+        let previous = self.state.high_water;
         let claims = verify_rs256(lease, &jwks, Some("chieos-lease+jwt"))?;
         let expiry = check_lease_claims(&claims, self.binding()?, &self.state.key()?.thumbprint()?, now, previous)?;
         if response["expires_at"] != expiry {
@@ -210,30 +219,35 @@ impl Client {
         }
         self.state.lease = lease.into();
         self.state.jwks = jwks;
-        self.state.denied = false;
-        self.state.save()?;
+        self.state.authorize(SecureState::save)?;
         self.offline_access(now)
     }
 
     pub fn reconcile(&mut self, now: i64) -> Result<i64> {
-        self.advance_clock(now)?;
+        let now = self.current_time(now)?;
         self.refresh(now)?;
         self.verify_installation(now)?;
+        let now = self.current_time(now)?;
+        if !self.offline_access(now).is_ok_and(|expires| expires.saturating_sub(now) >= 86_400) {
+            return self.renew(now);
+        }
         let body = self.lease_request(now, "online-verify")?;
         let response = self.post("/api/chieos/lease/verify", &body, true, None)?;
         if response["valid"] != true {
             self.state.refuse(SecureState::save)?;
             return Err(Error::Denied);
         }
+        let now = self.current_time(now)?;
         self.offline_access(now)
     }
 
     pub fn chibi(&mut self, path: &str, body: &Value, now: i64) -> Result<Value> {
-        self.advance_clock(now)?;
+        let now = self.current_time(now)?;
         let bytes = serde_json::to_vec(body).map_err(|_| Error::Invalid)?;
         let authorization = format!("Bearer {}", self.state.access_token);
         let hash = native_request_digest("POST", path, &authorization, &bytes)?;
         let challenge = self.challenge()?;
+        let now = self.current_time(now)?;
         let b = self.binding()?;
         let mut claims = b.proof(now, string(&challenge, "challenge")?, "native-request");
         claims["request_sha256"] = json!(hash);
@@ -246,14 +260,8 @@ impl Client {
         self.post_bytes(path, &bytes, true, Some(&header))
     }
 
-    fn advance_clock(&mut self, now: i64) -> Result<()> {
-        let previous = self.state.high_water;
-        self.state.high_water = previous.max(now);
-        self.state.save()?;
-        if now < previous || now < 0 {
-            return Err(Error::Clock);
-        }
-        Ok(())
+    fn current_time(&mut self, request_start: i64) -> Result<i64> {
+        self.state.advance_clock(request_start, self.clock, SecureState::save)
     }
 
     fn post(&mut self, path: &str, body: &Value, authenticated: bool, binding: Option<&str>) -> Result<Value> {
@@ -289,4 +297,8 @@ impl Client {
 
 fn string<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
     value[name].as_str().filter(|s| !s.is_empty() && !s.contains(['\r', '\n'])).ok_or(Error::Invalid)
+}
+
+fn wall_clock() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(-1, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }

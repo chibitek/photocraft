@@ -58,6 +58,8 @@ pub mod cas_transform;
 pub mod channel_options_ui;
 pub mod channel_view;
 pub mod channels_panel;
+#[cfg(target_os = "macos")]
+pub mod chieos;
 pub mod chrome_ui;
 pub mod cjk_fonts;
 pub mod clip_line_ui;
@@ -654,6 +656,9 @@ pub struct Services {
     pub append_text: Option<AppendTextFn>,
     /// OS requests (macOS open-documents / quit Apple events), polled every frame.
     pub os_events: Option<OsEventsFn>,
+    /// chieOS sign-in and Chibi panel (macOS app; `None` in tests, the CLI and other platforms).
+    #[cfg(target_os = "macos")]
+    pub chieos: Option<chieos::Panel>,
     /// The pointer position read from the OS (desktop) or from the page's drag events (web):
     /// file drops carry none, and the window gets no pointer events during an OS drag (see
     /// `file_open::DropTarget`).
@@ -2441,6 +2446,10 @@ impl PhotocraftApp {
         self.drop_places.extend(to_place.into_iter().map(|(name, bytes)| file_open::DropPlace::Bytes(name, bytes)));
         // Finder double-click / Open With / Dock drops (macOS open-documents events).
         self.drain_os_events(ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(panel) = self.services.chieos.as_mut() {
+            panel.show(ctx, &self.session);
+        }
         // While files are dragged over the window it gets no pointer events: keep frames coming so
         // the tab strip can follow the pointer.
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {

@@ -90,44 +90,47 @@ trap 'rm -rf "$WORK"' EXIT
 # ---- CLI zip -----------------------------------------------------------------------------------
 echo "==> $(basename "$CLI_ZIP")"
 ditto -x -k "$CLI_ZIP" "$WORK/cli"
-CLI="$WORK/cli/photocraft-cli-$VERSION-macos-$ARCH/photocraft-cli"
-if [[ ! -x "$CLI" ]]; then
-  echo "error: $(basename "$CLI_ZIP") has no executable photocraft-cli-$VERSION-macos-$ARCH/photocraft-cli" >&2
-  exit 1
-fi
+# Both names ship: chieos-photo, and photocraft-cli as the compatibility alias.
+for name in photocraft-cli chieos-photo; do
+  CLI="$WORK/cli/photocraft-cli-$VERSION-macos-$ARCH/$name"
+  if [[ ! -x "$CLI" ]]; then
+    echo "error: $(basename "$CLI_ZIP") has no executable photocraft-cli-$VERSION-macos-$ARCH/$name" >&2
+    exit 1
+  fi
 
-archs="$(lipo -archs "$CLI")"
-for a in $WANT_ARCHS; do
-  case " $archs " in
-    *" $a "*) ;;
-    *) echo "error: photocraft-cli lacks $a (has: $archs)" >&2; exit 1 ;;
-  esac
+  archs="$(lipo -archs "$CLI")"
+  for a in $WANT_ARCHS; do
+    case " $archs " in
+      *" $a "*) ;;
+      *) echo "error: $name lacks $a (has: $archs)" >&2; exit 1 ;;
+    esac
+  done
+
+  # Integrity first: this must hold even for ad-hoc builds.
+  codesign --verify --strict --verbose=2 "$CLI"
+  details="$(codesign -d --verbose=2 "$CLI" 2>&1)"
+  printf '%s\n' "$details" | grep -E '^(Identifier|Format|CodeDirectory|Authority|Timestamp|TeamIdentifier)[= ]' || true
+
+  printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' \
+    || fail "$name is not signed with the hardened runtime"
+  printf '%s\n' "$details" | grep -q '^Authority=Developer ID Application:' \
+    || fail "$name is not signed with a Developer ID Application identity"
+  printf '%s\n' "$details" | grep -q '^Timestamp=' \
+    || fail "$name signature has no secure timestamp"
+  if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
+    printf '%s\n' "$details" | grep -qx "TeamIdentifier=$APPLE_TEAM_ID" \
+      || fail "$name is signed by a different team"
+  fi
+  if gk="$(assess --assess --type install -vv "$CLI")"; then
+    printf '%s\n' "$gk"
+    printf '%s\n' "$gk" | grep -q 'source=Notarized Developer ID' \
+      || fail "Gatekeeper accepts $name but not as notarized"
+  else
+    printf '%s\n' "$gk"
+    fail "Gatekeeper rejects $name (not notarized?)"
+  fi
+  "$CLI" --version
 done
-
-# Integrity first: this must hold even for ad-hoc builds.
-codesign --verify --strict --verbose=2 "$CLI"
-details="$(codesign -d --verbose=2 "$CLI" 2>&1)"
-printf '%s\n' "$details" | grep -E '^(Identifier|Format|CodeDirectory|Authority|Timestamp|TeamIdentifier)[= ]' || true
-
-printf '%s\n' "$details" | grep -Eq '^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*runtime' \
-  || fail "photocraft-cli is not signed with the hardened runtime"
-printf '%s\n' "$details" | grep -q '^Authority=Developer ID Application:' \
-  || fail "photocraft-cli is not signed with a Developer ID Application identity"
-printf '%s\n' "$details" | grep -q '^Timestamp=' \
-  || fail "photocraft-cli signature has no secure timestamp"
-if [[ -n "${APPLE_TEAM_ID:-}" ]]; then
-  printf '%s\n' "$details" | grep -qx "TeamIdentifier=$APPLE_TEAM_ID" \
-    || fail "photocraft-cli is signed by a different team"
-fi
-if gk="$(assess --assess --type install -vv "$CLI")"; then
-  printf '%s\n' "$gk"
-  printf '%s\n' "$gk" | grep -q 'source=Notarized Developer ID' \
-    || fail "Gatekeeper accepts photocraft-cli but not as notarized"
-else
-  printf '%s\n' "$gk"
-  fail "Gatekeeper rejects photocraft-cli (not notarized?)"
-fi
-"$CLI" --version
 
 # ---- DMG ---------------------------------------------------------------------------------------
 echo "==> $(basename "$DMG")"

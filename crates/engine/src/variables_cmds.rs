@@ -100,6 +100,7 @@ fn parse_value(v: &Value) -> Option<VarValue> {
 
 /// Mutate the document's variables without a history step (config, not a canvas edit).
 fn set_vars(s: &mut Session, f: impl FnOnce(&mut Variables)) -> Result<()> {
+    s.require_editing_access()?;
     let st = s.active_mut().ok_or(EngineError::NoDocument)?;
     let mut doc = (*st.doc).clone();
     f(&mut doc.variables);

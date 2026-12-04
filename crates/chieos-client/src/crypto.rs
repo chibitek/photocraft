@@ -21,16 +21,17 @@ pub fn digest(bytes: impl AsRef<[u8]>) -> String {
 
 pub struct Pkce {
     verifier: Zeroizing<String>,
+    started: std::time::Instant,
 }
 impl Pkce {
     pub fn new() -> Result<Self> {
-        Ok(Self { verifier: Zeroizing::new(random_nonce()?) })
+        Ok(Self { verifier: Zeroizing::new(random_nonce()?), started: std::time::Instant::now() })
     }
     pub fn challenge(&self) -> String {
         digest(self.verifier.as_bytes())
     }
     pub fn exchange(self, callback: &str) -> Result<Value> {
-        if callback.len() > 8192 {
+        if callback.len() > 8192 || self.started.elapsed() > std::time::Duration::from_secs(600) {
             return Err(Error::Invalid);
         }
         let url = url::Url::parse(callback).map_err(|_| Error::Invalid)?;
@@ -45,6 +46,12 @@ impl Pkce {
             return Err(Error::Invalid);
         }
         let pairs: Vec<_> = url.query_pairs().collect();
+        let mut seen = std::collections::HashSet::new();
+        if pairs.iter().any(|(key, value)| {
+            !matches!(key.as_ref(), "code" | "error" | "platform") || !seen.insert(key.as_ref()) || (key == "platform" && value != crate::APP)
+        }) {
+            return Err(Error::Invalid);
+        }
         let codes: Vec<_> = pairs.iter().filter(|(k, _)| k == "code").collect();
         if codes.len() != 1 || codes[0].1.is_empty() || pairs.iter().any(|(k, _)| k == "error") {
             return Err(Error::Invalid);

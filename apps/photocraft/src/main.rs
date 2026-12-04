@@ -574,7 +574,12 @@ fn main() -> eframe::Result {
             }
             #[cfg(target_os = "macos")]
             {
-                app.services.os_events = Some(apple_events.connect(&cc.egui_ctx));
+                // chieOS sign-in: the worker reconciles the stored lease, the engine asks it before
+                // every edit, and sign-in callbacks arrive as GURL Apple events.
+                let chieos = photocraft_ui_egui::chieos::Panel::start(&cc.egui_ctx);
+                app.services.os_events = Some(apple_events.connect(&cc.egui_ctx, chieos.sender.clone()));
+                app.session.set_editing_check(Some(chieos.editing_check()));
+                app.services.chieos = Some(chieos);
                 // Quit through AppKit, not by closing the window (Touch Bar Macs, #1575, #1458).
                 app.services.quit = Some(Box::new(mac_window::terminate_later));
                 // The macOS menu bar, installed now so winit's default menu doesn't stay up.

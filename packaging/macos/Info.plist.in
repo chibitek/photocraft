@@ -177,6 +177,20 @@
     </dict>
   </array>
 
+  <!-- chieOS sign-in returns through chieos-photo://auth/callback (GURL Apple event). -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.chibitek.chieos.photo.signin</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>chieos-photo</string>
+      </array>
+    </dict>
+  </array>
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>

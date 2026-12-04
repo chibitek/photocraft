@@ -58,7 +58,7 @@ mkdir -p "$CARGO_TARGET_DIR"
 WORK="$(mktemp -d "$CARGO_TARGET_DIR/chieos-photo-package.XXXXXX")"
 APP="$WORK/chieOS Photo.app"
 mkdir -p "$WORK/bin"
-for bin in photocraft photocraft-cli; do
+for bin in photocraft photocraft-cli chieos-photo; do
   inputs=()
   for t in "${TARGETS[@]}"; do inputs+=("$CARGO_TARGET_DIR/$t/release/$bin"); done
   lipo -create -output "$WORK/bin/$bin" "${inputs[@]}"
@@ -129,13 +129,15 @@ notarize "$DMG"
 echo "==> building $CLI_ZIP"
 CLI_DIR="$WORK/photocraft-cli-$VERSION-macos-$ARCH"
 mkdir -p "$CLI_DIR"
-cp "$WORK/bin/photocraft-cli" "$CLI_DIR/"
+cp "$WORK/bin/photocraft-cli" "$WORK/bin/chieos-photo" "$CLI_DIR/"
 copy_docs "$CLI_DIR"
 cp "$RELEASE_NOTES" "$CLI_DIR/Release Notes.md"
 # Same Developer ID and hardened runtime as the app, with an explicit reverse-DNS identifier
 # (codesign would otherwise use the bare file name).
-sign --options runtime --identifier com.chibitek.chieos.photo.cli "$CLI_DIR/photocraft-cli"
-codesign --verify --strict --verbose=2 "$CLI_DIR/photocraft-cli"
+for cli in photocraft-cli chieos-photo; do
+  sign --options runtime --identifier com.chibitek.chieos.photo.cli "$CLI_DIR/$cli"
+  codesign --verify --strict --verbose=2 "$CLI_DIR/$cli"
+done
 rm -f "$CLI_ZIP"
 ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
 # notarytool accepts a zip of the bare binary. A bare Mach-O can't carry a stapled ticket, so
@@ -143,5 +145,6 @@ ditto -c -k --keepParent "$CLI_DIR" "$CLI_ZIP"
 notarize "$CLI_ZIP"
 
 "$WORK/bin/photocraft-cli" --version
+"$WORK/bin/chieos-photo" --version
 echo "==> done (check the artifacts as shipped with packaging/macos/verify.sh --arch $ARCH)"
 ls -lh "$DMG" "$CLI_ZIP"

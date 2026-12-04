@@ -1,7 +1,14 @@
 use crate::{Error, InstallationKey, LeaseBinding, Result, check_lease_claims, digest, random_nonce, verify_rs256};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use zeroize::Zeroize;
+
+static PROCESS_DENIED: AtomicBool = AtomicBool::new(false);
+
+// Only secure-state operations hold this lock; network requests never do.
+#[cfg(target_os = "macos")]
+static STORAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// One atomic Keychain record preserves token rotation and the monotonic clock together.
 #[derive(Serialize, Deserialize)]
@@ -46,14 +53,31 @@ impl SecureState {
             jwks: Value::Null,
         })
     }
+    pub fn advance_clock(&mut self, request_start: i64, clock: impl FnOnce() -> i64, persist: impl FnOnce(&mut Self) -> Result<()>) -> Result<i64> {
+        let now = clock();
+        let previous = self.high_water.max(request_start);
+        self.high_water = previous.max(now);
+        persist(self)?;
+        if now < self.high_water || now < 0 {
+            return Err(Error::Clock);
+        }
+        Ok(now)
+    }
+
     pub fn key(&self) -> Result<InstallationKey> {
         InstallationKey::restore(&self.private_key)
     }
 
-    /// Callers serialize all access through a single worker. A missing item is the only
+    /// A missing item is the only
     /// condition that initializes a record; malformed or inaccessible items fail closed.
     #[cfg(target_os = "macos")]
     pub fn load(now: i64) -> Result<Self> {
+        let _guard = STORAGE_LOCK.lock().map_err(|_| Error::Storage)?;
+        Self::load_locked(now)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn load_locked(now: i64) -> Result<Self> {
         use security_framework::passwords::get_generic_password;
         match get_generic_password(crate::KEYCHAIN_SERVICE, crate::KEYCHAIN_ACCOUNT) {
             Ok(bytes) => {
@@ -62,7 +86,7 @@ impl SecureState {
             }
             Err(error) if error.code() == -25300 => {
                 let state = Self::new(now)?;
-                state.save()?;
+                state.save_locked()?;
                 Ok(state)
             }
             Err(_) => Err(Error::Storage),
@@ -70,27 +94,31 @@ impl SecureState {
     }
 
     #[cfg(target_os = "macos")]
-    pub fn save(&self) -> Result<()> {
+    pub fn save(&mut self) -> Result<()> {
+        let _guard = STORAGE_LOCK.lock().map_err(|_| Error::Storage)?;
+        let persisted = Self::load_locked(self.high_water)?;
+        self.high_water = self.high_water.max(persisted.high_water);
+        self.save_locked()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn save_locked(&self) -> Result<()> {
         let bytes = zeroize::Zeroizing::new(serde_json::to_vec(self).map_err(|_| Error::Storage)?);
         security_framework::passwords::set_generic_password(crate::KEYCHAIN_SERVICE, crate::KEYCHAIN_ACCOUNT, &bytes).map_err(|_| Error::Storage)
     }
 
-    pub fn refuse(&mut self, persist: impl FnOnce(&Self) -> Result<()>) -> Result<()> {
-        self.denied = true;
-        persist(self)
+    pub fn refuse(&mut self, persist: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        persist_access_decision(self, true, &PROCESS_DENIED, persist)
     }
 
-    /// Stiki rotates the durable session on every exchange or refresh and honors the previous
-    /// one only briefly, so the replacement is persisted before anything that can fail (key
-    /// fetch, signature or claim checks). It authorizes nothing by itself: the access token,
-    /// binding, lease and denial flag stay as they were until the new claims verify.
-    pub fn stage_rotation(&mut self, durable: &str, persist: impl FnOnce(&Self) -> Result<()>) -> Result<()> {
-        self.durable_session.zeroize();
-        self.durable_session = durable.into();
-        persist(self)
+    /// Only call after verifying fresh online authorization. Persistence must succeed
+    /// before the process-local refusal can be cleared.
+    pub(crate) fn authorize(&mut self, persist: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        persist_access_decision(self, false, &PROCESS_DENIED, persist)
     }
 
     pub fn clear_session(&mut self) {
+        PROCESS_DENIED.store(true, Ordering::SeqCst);
         self.access_token.zeroize();
         self.access_token.clear();
         self.durable_session.zeroize();
@@ -103,13 +131,31 @@ impl SecureState {
     }
 }
 
+fn persist_access_decision(state: &mut SecureState, denied: bool, latch: &AtomicBool, persist: impl FnOnce(&mut SecureState) -> Result<()>) -> Result<()> {
+    // Fail closed even if secure storage cannot record the new decision.
+    latch.store(true, Ordering::SeqCst);
+    state.denied = denied;
+    if let Err(error) = persist(state) {
+        state.denied = true;
+        return Err(error);
+    }
+    if !denied {
+        latch.store(false, Ordering::SeqCst);
+    }
+    Ok(())
+}
+
+fn check_process_denial(latch: &AtomicBool) -> Result<()> {
+    if latch.load(Ordering::SeqCst) { Err(Error::Denied) } else { Ok(()) }
+}
+
 /// Persistence happens before every result, including malformed leases and refusals.
 /// Each attempt generates and consumes its verifier nonce locally; none is reusable.
-pub fn offline_access(state: &mut SecureState, now: i64, persist: impl FnOnce(&SecureState) -> Result<()>) -> Result<i64> {
+pub fn offline_access(state: &mut SecureState, now: i64, persist: impl FnOnce(&mut SecureState) -> Result<()>) -> Result<i64> {
     let previous = state.high_water;
     state.high_water = previous.max(now);
     persist(state)?;
-    if now < previous {
+    if now < previous || now < state.high_water {
         return Err(Error::Clock);
     }
     if state.denied {
@@ -131,20 +177,47 @@ pub fn offline_access(state: &mut SecureState, now: i64, persist: impl FnOnce(&S
 mod tests {
     use super::*;
     #[test]
-    fn rotation_is_persisted_without_authorizing_anything() {
+    fn failed_denial_write_remains_denied_after_storage_recovers() {
+        let latch = AtomicBool::new(false);
+        let mut worker = SecureState::new(100).unwrap();
+        worker.denied = false;
+        let mut stored_denied = false;
+        assert!(matches!(persist_access_decision(&mut worker, true, &latch, |_| Err(Error::Storage)), Err(Error::Storage)));
+        assert!(!stored_denied);
+        assert!(worker.denied);
+        // A subsequent successful storage operation cannot lift the process denial.
+        assert!(worker.advance_clock(100, || 101, |_| Ok(())).is_ok());
+        assert!(matches!(check_process_denial(&latch), Err(Error::Denied)));
+        assert!(persist_access_decision(&mut worker, false, &latch, |_| Err(Error::Storage)).is_err());
+        assert!(matches!(check_process_denial(&latch), Err(Error::Denied)));
+        persist_access_decision(&mut worker, false, &latch, |state| {
+            stored_denied = state.denied;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!stored_denied);
+        assert!(check_process_denial(&latch).is_ok());
+    }
+
+    #[test]
+    fn response_time_advances_across_seconds_without_resetting_clock_guard() {
         let mut state = SecureState::new(100).unwrap();
-        state.access_token = "old-access".into();
-        state.durable_session = "old-durable".into();
-        let mut saved = None;
-        state
-            .stage_rotation("new-durable", |s| {
-                saved = Some((s.durable_session.clone(), s.access_token.clone(), s.denied, s.binding.is_none()));
-                Ok(())
-            })
-            .unwrap();
-        assert_eq!(saved, Some(("new-durable".into(), "old-access".into(), true, true)));
-        assert_eq!(state.durable_session, "new-durable");
-        assert!(matches!(state.stage_rotation("newer", |_| Err(Error::Storage)), Err(Error::Storage)));
+        let response_time = state.advance_clock(100, || 102, |_| Ok(())).unwrap();
+        assert!(101 <= response_time);
+        assert_eq!(state.high_water, response_time);
+        assert!(matches!(state.advance_clock(102, || 101, |_| Ok(())), Err(Error::Clock)));
+        assert_eq!(state.high_water, response_time);
+        assert!(matches!(
+            state.advance_clock(
+                102,
+                || 103,
+                |s| {
+                    s.high_water = 104;
+                    Ok(())
+                }
+            ),
+            Err(Error::Clock)
+        ));
     }
 
     #[test]
@@ -170,4 +243,15 @@ mod tests {
         assert_eq!(state.high_water, 200);
         assert!(matches!(offline_access(&mut state, 201, |_| Err(Error::Storage)), Err(Error::Storage)));
     }
+}
+
+/// Validate the latest persisted lease without waiting for the network worker.
+#[cfg(target_os = "macos")]
+pub fn stored_offline_access(now: i64) -> Result<i64> {
+    check_process_denial(&PROCESS_DENIED)?;
+    let _guard = STORAGE_LOCK.lock().map_err(|_| Error::Storage)?;
+    let mut state = SecureState::load_locked(now)?;
+    let result = offline_access(&mut state, now, |state| state.save_locked());
+    check_process_denial(&PROCESS_DENIED)?;
+    result
 }

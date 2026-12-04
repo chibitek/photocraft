@@ -1,7 +1,7 @@
 //! Native client security boundaries. Tokens and private keys intentionally do not implement Debug.
 //!
-//! Implements the Stiki native contract (docs/CHIEOS_RUST_CONTRACT.md in the Stiki repo, release
-//! 1.0.320) for chieOS Photo. The code is shared with chieOS PDF: only the constants below differ.
+//! Implements the Stiki native contract (docs/CHIEOS_RUST_CONTRACT.md in the Stiki repo) for
+//! chieOS Photo. The code follows chieOS PDF's client: only the identity constants below differ.
 //! Keep the two copies in step until they move into one shared crate.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 mod crypto;
@@ -12,6 +12,8 @@ pub use storage::{SecureState, offline_access};
 mod client;
 #[cfg(target_os = "macos")]
 pub use client::Client;
+#[cfg(target_os = "macos")]
+pub use storage::stored_offline_access;
 
 pub use crypto::{InstallationKey, Pkce, digest, verify_rs256};
 pub use policy::{Identity, LeaseBinding, check_lease_claims, native_request_digest};

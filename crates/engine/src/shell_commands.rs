@@ -90,6 +90,7 @@ pub const SHELL_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("window.theme.system", "Sync with system", &["Window", "Theme"], None),
     ("edit.search", "Search…", &["Edit"], Some("Cmd+F")),
     ("help.website", "chieOS Website", &["Help"], None),
+    ("help.chibi", "Chibi and Account…", &["Help"], None),
     ("help.systemInfo", "System Info…", &["Help"], None),
     ("help.about", "About chieOS Photo", &["Help"], None),
 ];

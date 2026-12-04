@@ -18,9 +18,14 @@ workspace = true
 name = "photocraft_cli"
 path = "src/lib.rs"
 
+# `photocraft-cli` stays as the compatibility name; `chieos-photo` is the chieOS Photo name.
 [[bin]]
 name = "photocraft-cli"
 path = "src/main.rs"
+
+[[bin]]
+name = "chieos-photo"
+path = "src/bin/chieos-photo.rs"
 
 [dependencies]
 photocraft-automation = { path = "../../crates/automation" }

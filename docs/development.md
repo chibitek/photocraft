@@ -718,3 +718,32 @@ files are automatically removed on Windows; CUPS needs none.
 ## chieOS Photo settings isolation
 
 chieOS Photo uses `CHIEOS_PHOTO_CONFIG_DIR` as its explicit settings override. It ignores `PHOTOCRAFT_CONFIG_DIR` and `PhotoCraft.portable`. The shared `portable.txt` marker creates `ChieOSPhotoData`, never `PhotoCraftData`. Standard settings and recovery paths use `chieOS Photo` on macOS and Windows, and `chieos-photo` on Linux. Existing PhotoCraft settings and documents are not imported or moved.
+
+## chieOS sign-in and editing access (macOS)
+
+`crates/chieos-client` is shared in design with chieOS PDF (`chieos-native-client`). It implements
+the Stiki native PKCE exchange, P-256 installation proofs, RS256 lease verification, the 14-day
+offline lease, the clock high-water guard and Keychain-backed state (service
+`com.chibitek.chieos.photo`). Deduplicating the crate with PDF is deferred; keep the two copies'
+protocol and security behavior identical.
+
+The app registers `chieos-photo://auth/callback` (`CFBundleURLTypes` in
+`packaging/macos/Info.plist.in`). Callbacks arrive through the vendored `fmv-macos-events` GURL
+queue (`vendor/`) and are passed to the account worker in `crates/ui-egui/src/chieos.rs`. The worker
+reconciles access at startup and after a minute idle.
+
+`Session::set_editing_check` installs the gate. Without verified access the engine refuses
+`edit`, `file.new`, undo/redo, history steps, `compound` and `set_vars` with `EDITING_LOCKED`.
+Open, save, export and recovery stay available. No check is installed in tests, the CLI or the web
+build; the CLI (`chieos-photo`, alias `photocraft-cli`) is not an authenticated client.
+
+The Help > Chibi and Account window uses only the native-bound Stiki REST routes
+(`/api/ask-bill/chat`, `/api/ask-bill/memory/recall`, `/api/ask-bill/memory/write` with private
+scope). Document details are off by default and never include pixels. Mochii task tools and direct
+Nexus MCP are out of scope.
+
+Rendered check without a window:
+
+```sh
+cargo run --release -p photocraft-ui-egui --example snapshot -- --out signin.png --chieos --settle-ms 2000
+```
