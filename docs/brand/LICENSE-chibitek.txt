@@ -1,0 +1,6 @@
+Chibitek brand assets are trademarks of Chibitek. All rights reserved.
+Included by Chibitek for its chieOS distribution. No trademark license is granted to downstream forks.
+Source: Chibitek canonical brand kit, Chibitek_Logo_transparent.png.
+chieos-photo.png is the same logo padded for the chieOS Photo app icon. The rendered app icons in
+assets/app-icon/ (photocraft-1024.png, photocraft.icns, photocraft.ico, hicolor/) are generated
+from it and carry the same terms.
