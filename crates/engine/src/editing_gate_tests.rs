@@ -83,27 +83,57 @@ fn history_panel_commands_are_refused_without_access() {
     assert_eq!(s.documents().len(), 1);
 }
 
+fn flat(doc: &photocraft_doc::Document) -> Vec<[f32; 4]> {
+    let png = photocraft_io::export(doc, "png", &Default::default()).unwrap();
+    let mut s = Session::new();
+    crate::file_cmds::open_bytes_as(&mut s, "flat.png", &png.bytes, None, None).unwrap();
+    let d = &s.active().unwrap().doc;
+    let px = crate::file_cmds::flattened_checked(d, d.pixel_format(), "test").unwrap();
+    (0..d.size.height as i32).flat_map(|y| (0..d.size.width as i32).map(move |x| (x, y))).map(|(x, y)| px.rgba(x, y)).collect()
+}
+
 #[test]
-fn saving_without_access_keeps_a_pending_move() {
+fn saving_without_access_writes_a_pending_move_to_disk() {
     let (mut s, allowed) = gated();
-    s.execute("select.all", json!({})).unwrap();
-    s.execute("select.float", json!({"dx": 3, "dy": 2})).unwrap();
+    s.execute("select.rect", json!({"x": 0, "y": 0, "width": 5, "height": 5})).unwrap();
+    s.execute("select.float", json!({"dx": 6, "dy": 3})).unwrap();
+    let shown = crate::float_cmds::displayed(s.active().unwrap(), (0, 0)).expect("a pending move");
+    let before = s.active().unwrap().doc.clone();
     allowed.store(false, Ordering::SeqCst);
     // A new move is an edit and is refused; the pending one stays as it was.
     assert!(locked(s.execute("select.float", json!({"dx": 1, "dy": 0}))));
-    let dir = std::env::temp_dir().join(format!("chieos-gate-{}", std::process::id()));
+    assert_eq!(crate::float_cmds::floating(s.active().unwrap()).unwrap().offset, (6, 3));
+    let dir = std::env::temp_dir().join(format!("chieos-gate-{}-{:?}", std::process::id(), std::thread::current().id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("copy.png");
     s.execute("file.saveACopy", json!({"path": path.to_str().unwrap(), "layers": false})).unwrap();
-    assert!(path.exists(), "Save a Copy still writes the file");
-    let f = crate::float_cmds::floating(s.active().unwrap()).expect("the pending move survives the save");
-    assert_eq!(f.offset, (3, 2));
-    // Dropping it explicitly is an edit: refused, and still not lost.
-    assert!(locked(s.execute("select.drop", json!({}))));
-    assert!(crate::float_cmds::floating(s.active().unwrap()).is_some());
-    // Access back: the move drops into the document.
-    allowed.store(true, Ordering::SeqCst);
-    let r = s.execute("select.drop", json!({})).unwrap();
-    assert_eq!(r["dropped"], json!(true));
+    // The move made while access was verified is placed exactly as shown, and the file on disk
+    // has it: reopening after a restart gives the same pixels the user saw.
+    assert!(crate::float_cmds::floating(s.active().unwrap()).is_none());
+    assert!(!Arc::ptr_eq(&s.active().unwrap().doc, &before), "the move reached the document");
+    let mut reopened = Session::new();
+    crate::file_cmds::open_bytes_as(&mut reopened, "copy.png", &std::fs::read(&path).unwrap(), None, None).unwrap();
+    assert_eq!(flat(&reopened.active().unwrap().doc), flat(&shown), "the saved file holds the moved pixels");
+    assert_eq!(flat(&s.active().unwrap().doc), flat(&shown));
+    // Placing the authorized move does not reopen editing: undoing it or editing is refused.
+    assert!(locked(s.execute("edit.undo", json!({}))));
+    assert!(locked(s.execute("edit.fill", json!({"color": "#00ff00"}))));
+    assert!(locked(s.execute("select.float", json!({"dx": 1, "dy": 0}))));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_gate_is_back_after_placing_a_move() {
+    let (mut s, allowed) = gated();
+    s.execute("select.all", json!({})).unwrap();
+    s.execute("select.float", json!({"dx": 2, "dy": 0})).unwrap();
+    allowed.store(false, Ordering::SeqCst);
+    // An explicit drop places the authorized move; nothing else gets through.
+    assert_eq!(s.execute("select.drop", json!({})).unwrap()["dropped"], json!(true));
+    assert!(s.require_editing_access().is_err(), "the check is restored after placing");
+    assert!(locked(s.execute("edit.fill", json!({"color": "#00ff00"}))));
+    // A panic while the gate is lifted still restores it.
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.with_editing_gate_lifted(|_| panic!("boom"))));
+    assert!(r.is_err());
+    assert!(locked(s.execute("edit.fill", json!({"color": "#00ff00"}))));
 }

@@ -91,6 +91,12 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
         crate::tool_memory::select(app, tool);
         return Ok(json!({"tool": tool}));
     }
+    // Save a Copy and File › Export take the document as it is when asked, before any dialog:
+    // place a pending selection move first so the file holds what is shown (Save and Save As
+    // place it in `write_document`).
+    if id == "file.saveACopy" || id.starts_with("file.export.") {
+        app.place_pending_move()?;
+    }
     if id == "help.checkForUpdates" {
         return crate::updates_ui::check(app, ctx, params);
     }

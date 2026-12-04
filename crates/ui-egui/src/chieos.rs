@@ -275,12 +275,24 @@ impl Panel {
     }
 }
 
+/// The reply to a sign-in or sign-out: always an account change, carrying the error when it failed.
+fn account_transition<T>(result: chieos_client::Result<T>, done: &str) -> Reply {
+    Reply::AccountChanged(match result {
+        Ok(_) => done.into(),
+        Err(error) => error.to_string(),
+    })
+}
+
 fn execute(client: &mut Client, request: Request) -> chieos_client::Result<Reply> {
     match request {
         Request::SignIn(provider) => client.sign_in_url(provider).map(Reply::Url),
-        Request::Callback(url) => client.accept_callback(&url, now()).map(|_| Reply::AccountChanged("Signed in. Editing access verified.".into())),
+        // A sign-in callback or sign-out changes (or may have partly changed) whose account is
+        // stored: the exchange saves the new session before it is verified, and sign-out clears
+        // the local session even when the server call fails. So every outcome, success or
+        // failure, clears what was shown for the previous account.
+        Request::Callback(url) => Ok(account_transition(client.accept_callback(&url, now()), "Signed in. Editing access verified.")),
         Request::Reconcile => client.reconcile(now()).map(|_| Reply::Status("Editing access verified.".into())),
-        Request::SignOut => client.sign_out().map(|_| Reply::AccountChanged("Signed out. Local save and export remain available.".into())),
+        Request::SignOut => Ok(account_transition(client.sign_out(), "Signed out. Local save and export remain available.")),
         Request::Chat(body, account) => {
             client.refresh(now())?;
             let answer = client.chibi("/api/ask-bill/chat", &body, now())?;
@@ -375,6 +387,32 @@ mod tests {
         p.apply(Reply::AccountChanged("Signed out.".into()));
         assert!(p.answer.is_empty() && p.prompt.is_empty() && p.memory.is_empty());
         assert!(!p.share_document, "document-sharing consent does not carry over");
+    }
+
+    #[test]
+    fn a_failed_or_partial_sign_in_still_clears_the_previous_account() {
+        for error in [Error::Network, Error::Denied, Error::Invalid, Error::Storage] {
+            let mut p = panel();
+            let before = p.account;
+            p.apply(Reply::Answer("A's answer".into(), before));
+            p.prompt = "A's draft".into();
+            p.memory = "A's memory draft".into();
+            p.share_document = true;
+            *p.verified.lock().unwrap() = Some((Instant::now(), i64::MAX));
+            let status = error.to_string();
+            p.apply(account_transition::<()>(Err(error), "Signed in."));
+            assert!(p.answer.is_empty() && p.prompt.is_empty() && p.memory.is_empty(), "{status}");
+            assert!(!p.share_document && p.verified.lock().unwrap().is_none(), "{status}");
+            assert_eq!(p.status, status, "the failure is still reported");
+            // A reply for the previous account that lands afterwards is dropped too.
+            p.apply(Reply::Answer("A's late answer".into(), before));
+            assert!(p.answer.is_empty(), "{status}");
+        }
+        // A failed sign-out clears as well.
+        let mut p = panel();
+        p.apply(Reply::Memory("A's note".into(), 0));
+        p.apply(account_transition::<()>(Err(Error::Network), "Signed out."));
+        assert!(p.answer.is_empty());
     }
 
     #[test]

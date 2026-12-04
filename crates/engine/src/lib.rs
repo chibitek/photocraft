@@ -898,6 +898,17 @@ impl Session {
         }
     }
 
+    /// Run `f` with the editing gate lifted. Only for placing a selection move that was already
+    /// made while access was verified (`select.float` itself is gated), so saving without access
+    /// writes the work exactly as shown instead of losing it. The check is restored even if `f`
+    /// panics.
+    pub(crate) fn with_editing_gate_lifted<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let check = self.editing_check.take();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        self.editing_check = check;
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
     /// Apply an undoable edit to the active document.
     pub fn edit<R>(&mut self, label: &str, f: impl FnOnce(&mut Document, &mut Option<LayerId>) -> Result<R>) -> Result<R> {
         self.require_editing_access()?;

@@ -2012,12 +2012,20 @@ impl PhotocraftApp {
         }
     }
 
+    /// Place a pending selection move before the document is written, as the engine's own save
+    /// commands do, so the file holds what is shown. The move was made while chieOS editing access
+    /// was verified, so it is placed even if access has lapsed since (no new edit is allowed).
+    pub(crate) fn place_pending_move(&mut self) -> Result<(), String> {
+        photocraft_engine::float_cmds::drop_floating(&mut self.session).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     /// Encodes the active document with `settings` and writes it to `path`, which becomes the
     /// document's path unless saving a copy. A copy leaves the original's path and unsaved
     /// changes intact. Returns the path and the export warnings (also shown to the user), or
     /// `None` when the save went to a background job (#2017), which finishes it in
     /// [`jobs_ui::tick`].
     pub(crate) fn write_document(&mut self, path: String, settings: &ExportSettings, copy: bool) -> Result<Option<(String, Vec<String>)>, String> {
+        self.place_pending_move()?;
         if self.background_jobs
             && let Some(save) = self.services.save_file.clone()
         {
@@ -2204,6 +2212,7 @@ impl PhotocraftApp {
     /// with an alpha channel or transparency, else 24; a DDS texture's: uncompressed without
     /// mipmaps; a JPEG's: the file's own quality, Baseline). Automation saves never prompt.
     pub fn save_automation_with(&mut self, path: Option<String>, choices: FormatChoices) -> Result<Value, String> {
+        self.place_pending_move()?;
         let target = {
             let state = self.session.active().ok_or("no document")?;
             // As File › Save: without `path` only a layered file is written back (#416).
@@ -3588,6 +3597,8 @@ impl PhotocraftApp {
     }
 }
 
+#[cfg(test)]
+mod chieos_save_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 

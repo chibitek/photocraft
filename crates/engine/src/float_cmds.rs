@@ -308,9 +308,13 @@ pub fn drop_floating(s: &mut Session) -> Result<Value> {
         st.floating = None;
         return Ok(json!({"dropped": false}));
     };
-    // Dropping writes the piece into the document. Without chieOS editing access refuse before
-    // clearing it, so the pending move is kept, not lost.
-    s.require_editing_access()?;
+    // The move was made while chieOS editing access was verified (`select.float` is gated), so
+    // placing it exactly as shown is allowed even after access lapses: Save, Export and Close
+    // then write or keep the work instead of losing it. No new move can start without access.
+    s.with_editing_gate_lifted(|s| place_floating(s, f))
+}
+
+fn place_floating(s: &mut Session, f: Floating) -> Result<Value> {
     let st = s.active_mut().ok_or(EngineError::NoDocument)?;
     st.floating = None;
     let (dx, dy) = f.offset;
@@ -365,10 +369,6 @@ pub(crate) fn before_command(s: &mut Session, id: &str) -> Result<Option<Value>>
             Ok(None)
         }
         _ if keeps_floating(id) => Ok(None),
-        // Without chieOS editing access the piece can't be dropped into the document. Leave it
-        // floating so commands that must stay available (save, export, recovery) still run and
-        // the pending move survives until access returns; editing commands are refused anyway.
-        _ if s.require_editing_access().is_err() => Ok(None),
         _ => drop_floating(s).map(|_| None),
     }
 }

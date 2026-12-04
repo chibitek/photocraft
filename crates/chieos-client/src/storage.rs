@@ -173,6 +173,17 @@ pub fn offline_access(state: &mut SecureState, now: i64, persist: impl FnOnce(&m
     Ok(expires)
 }
 
+/// Validate the latest persisted lease without waiting for the network worker.
+#[cfg(target_os = "macos")]
+pub fn stored_offline_access(now: i64) -> Result<i64> {
+    check_process_denial(&PROCESS_DENIED)?;
+    let _guard = STORAGE_LOCK.lock().map_err(|_| Error::Storage)?;
+    let mut state = SecureState::load_locked(now)?;
+    let result = offline_access(&mut state, now, |state| state.save_locked());
+    check_process_denial(&PROCESS_DENIED)?;
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,15 +254,4 @@ mod tests {
         assert_eq!(state.high_water, 200);
         assert!(matches!(offline_access(&mut state, 201, |_| Err(Error::Storage)), Err(Error::Storage)));
     }
-}
-
-/// Validate the latest persisted lease without waiting for the network worker.
-#[cfg(target_os = "macos")]
-pub fn stored_offline_access(now: i64) -> Result<i64> {
-    check_process_denial(&PROCESS_DENIED)?;
-    let _guard = STORAGE_LOCK.lock().map_err(|_| Error::Storage)?;
-    let mut state = SecureState::load_locked(now)?;
-    let result = offline_access(&mut state, now, |state| state.save_locked());
-    check_process_denial(&PROCESS_DENIED)?;
-    result
 }
