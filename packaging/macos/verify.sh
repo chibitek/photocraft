@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
 # Check the macOS release artifacts exactly as users download them:
 #
-#   $DIST/photocraft-<version>-macos-<arch>.dmg       signed, notarized, ticket stapled
-#   $DIST/photocraft-cli-<version>-macos-<arch>.zip   unpacked here; the binary inside must be
+#   $DIST/chieos-photo-<version>-macos-<arch>.dmg       signed, notarized, ticket stapled
+#   $DIST/chieos-photo-cli-<version>-macos-<arch>.zip   unpacked here; the binary inside must be
 #                                                    Developer ID signed with the hardened runtime,
 #                                                    timestamped and notarized
 #
 # Usage: packaging/macos/verify.sh [--arch universal|aarch64|x86_64]
 #
-# With a real signing identity and notarization credentials in the environment (the same
-# MACOS_SIGN_IDENTITY / APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID that package.sh uses), every
-# check is strict and a failure exits non-zero. Without them (local ad-hoc builds, or a release run
-# whose secrets are missing) only the signature's integrity is checked and the rest is a warning,
-# matching package.sh. Nothing here reads or prints a secret's value; it only tests whether one is set.
+# Author: Chibitek. Updated: 2026-12-04.
+# All release checks are strict. Developer ID, notarization and stapling are mandatory.
+# Requires MACOS_SIGN_IDENTITY; no notarization credentials are read by verification.
 #
 # A bare Mach-O can't carry a stapled notarization ticket (only .app, .dmg and .pkg can), so for the
 # CLI Gatekeeper looks the ticket up online the first time a quarantined copy runs. `spctl --assess
@@ -37,13 +35,11 @@ case "$ARCH" in
   *) echo "unknown --arch $ARCH" >&2; exit 2 ;;
 esac
 
-DMG="$DIST/photocraft-$VERSION-macos-$ARCH.dmg"
-CLI_ZIP="$DIST/photocraft-cli-$VERSION-macos-$ARCH.zip"
+DMG="$DIST/chieos-photo-$VERSION-macos-$ARCH.dmg"
+CLI_ZIP="$DIST/chieos-photo-cli-$VERSION-macos-$ARCH.zip"
 IDENTITY="${MACOS_SIGN_IDENTITY:--}"
-STRICT=0
-if [[ "$IDENTITY" != "-" ]] && [[ -n "${APPLE_ID:-}" ]] && [[ -n "${APPLE_PASSWORD:-}" ]] && [[ -n "${APPLE_TEAM_ID:-}" ]]; then
-  STRICT=1
-fi
+STRICT=1
+[[ "$IDENTITY" != "-" ]] || { echo 'Developer ID signing identity required.' >&2; exit 1; }
 
 FAILED=0
 fail() {
