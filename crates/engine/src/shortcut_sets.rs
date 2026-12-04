@@ -19,6 +19,15 @@ use crate::prefs::{Preferences, alternate_keys, normalize_shortcut};
 
 /// The built-in set's name: the default bindings.
 pub const DEFAULTS_NAME: &str = "chieOS Photo Defaults";
+/// The built-in set's name before the chieOS Photo rename. Still accepted wherever a request
+/// names the defaults (`useSet`, `activeSet`) and still reserved, so existing scripts and
+/// saved settings keep working; replies report [`DEFAULTS_NAME`].
+pub const LEGACY_DEFAULTS_NAME: &str = "PhotoCraft Defaults";
+
+/// Does `name` name the built-in set, under its current or its previous name?
+pub fn is_defaults_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case(DEFAULTS_NAME) || name.eq_ignore_ascii_case(LEGACY_DEFAULTS_NAME)
+}
 /// Saved sets are small; the cap keeps a hostile settings file or call bounded.
 pub const MAX_SETS: usize = 64;
 /// Longest set name, in characters.
@@ -93,8 +102,8 @@ pub fn set_name(name: &str) -> Result<String, String> {
     if n.chars().any(char::is_control) {
         return Err("a set name can't contain control characters".into());
     }
-    if n.eq_ignore_ascii_case(DEFAULTS_NAME) {
-        return Err(format!("`{DEFAULTS_NAME}` is the built-in set"));
+    if is_defaults_name(n) {
+        return Err(format!("`{n}` is the built-in set"));
     }
     Ok(n.to_string())
 }
@@ -125,7 +134,7 @@ pub fn modified(p: &Preferences) -> bool {
 pub fn load(next: &mut Preferences, p: &Value) -> Result<bool, String> {
     let Some(v) = p.get("useSet") else { return Ok(false) };
     let name = v.as_str().ok_or("`useSet` is a set name")?.trim();
-    if name.is_empty() || name.eq_ignore_ascii_case(DEFAULTS_NAME) {
+    if name.is_empty() || is_defaults_name(name) {
         ShortcutSet::default().load_into(next);
         next.shortcut_set = String::new();
     } else {
@@ -178,7 +187,7 @@ pub fn store(next: &mut Preferences, p: &Value) -> Result<bool, String> {
     }
     if let Some(v) = p.get("activeSet") {
         let name = v.as_str().ok_or("`activeSet` is a set name")?.trim();
-        if name.is_empty() || name.eq_ignore_ascii_case(DEFAULTS_NAME) {
+        if name.is_empty() || is_defaults_name(name) {
             next.shortcut_set = String::new();
         } else if next.shortcut_sets.contains_key(name) {
             next.shortcut_set = name.to_string();
@@ -370,6 +379,20 @@ mod tests {
             BTreeMap::from([("actions.play:Sepia".to_string(), vec!["F7".to_string()]), ("edit.cut".to_string(), vec!["F8".to_string()])]),
             "a set from the dialog brings no action key and keeps the one in use"
         );
+    }
+
+    #[test]
+    fn the_previous_defaults_name_still_selects_the_defaults() {
+        let mut p = prefs();
+        store(&mut p, &json!({"saveSet": "Mine"})).unwrap();
+        assert_eq!(p.shortcut_set, "Mine");
+        assert!(store(&mut p, &json!({"activeSet": "PhotoCraft Defaults"})).unwrap());
+        assert_eq!(p.shortcut_set, "");
+        store(&mut p, &json!({"activeSet": "Mine"})).unwrap();
+        assert!(load(&mut p, &json!({"useSet": "photocraft defaults"})).unwrap());
+        assert_eq!(p.shortcut_set, "");
+        assert!(set_name("PhotoCraft Defaults").is_err(), "the old name stays reserved");
+        assert_eq!(describe(&p)["defaultsName"], DEFAULTS_NAME);
     }
 
     #[test]

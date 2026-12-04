@@ -80,6 +80,16 @@ impl SecureState {
         persist(self)
     }
 
+    /// Stiki rotates the durable session on every exchange or refresh and honors the previous
+    /// one only briefly, so the replacement is persisted before anything that can fail (key
+    /// fetch, signature or claim checks). It authorizes nothing by itself: the access token,
+    /// binding, lease and denial flag stay as they were until the new claims verify.
+    pub fn stage_rotation(&mut self, durable: &str, persist: impl FnOnce(&Self) -> Result<()>) -> Result<()> {
+        self.durable_session.zeroize();
+        self.durable_session = durable.into();
+        persist(self)
+    }
+
     pub fn clear_session(&mut self) {
         self.access_token.zeroize();
         self.access_token.clear();
@@ -120,6 +130,23 @@ pub fn offline_access(state: &mut SecureState, now: i64, persist: impl FnOnce(&S
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotation_is_persisted_without_authorizing_anything() {
+        let mut state = SecureState::new(100).unwrap();
+        state.access_token = "old-access".into();
+        state.durable_session = "old-durable".into();
+        let mut saved = None;
+        state
+            .stage_rotation("new-durable", |s| {
+                saved = Some((s.durable_session.clone(), s.access_token.clone(), s.denied, s.binding.is_none()));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(saved, Some(("new-durable".into(), "old-access".into(), true, true)));
+        assert_eq!(state.durable_session, "new-durable");
+        assert!(matches!(state.stage_rotation("newer", |_| Err(Error::Storage)), Err(Error::Storage)));
+    }
+
     #[test]
     fn failures_persist_high_water_and_signout_never_resets_it() {
         let mut state = SecureState::new(100).unwrap();

@@ -57,6 +57,9 @@ impl Client {
         if response["token_type"] != "Bearer" {
             return Err(Error::Invalid);
         }
+        // Keep the rotated credential even if verification below fails, so a key-fetch
+        // outage past Stiki's reuse grace cannot strand a revoked one and deny offline use.
+        self.state.stage_rotation(durable, SecureState::save)?;
         let jwks = self.fetch_keys()?;
         let claims = verify_rs256(access, &jwks, None)?;
         if claims["iss"] != "auth.chibitek.com"
@@ -75,7 +78,6 @@ impl Client {
         }
         self.state.binding = Some(LeaseBinding { identity, installation: self.state.installation.clone(), key: self.state.key_id.clone() });
         self.state.access_token = access.into();
-        self.state.durable_session = durable.into();
         self.state.jwks = jwks;
         self.state.save()
     }
