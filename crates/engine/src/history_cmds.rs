@@ -56,6 +56,7 @@ fn state_index(s: &Session, cmd: &str, p: &Value) -> Result<(usize, usize)> {
 /// The oldest state (the document as opened) can't be deleted.
 fn delete_state(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "history.deleteState";
+    s.require_editing_access()?;
     let (i, current) = state_index(s, CMD, p)?;
     if i == 0 {
         return Err(bad(CMD, "the oldest state can't be deleted"));

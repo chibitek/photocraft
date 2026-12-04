@@ -779,6 +779,25 @@ impl Session {
         if let Some(gate) = self.authorize {
             gate(id, &params)?;
         }
+        // Undo, Redo and History steps change the document without going through `edit`; a new
+        // document is creation, gated as in chieOS PDF. Opening files and recovery stay available.
+        // Session::undo/redo also refuse on their own, so every History path is covered.
+        if matches!(
+            id,
+            "file.new"
+                | "edit.undo"
+                | "edit.redo"
+                | "history.stepForward"
+                | "history.stepBackward"
+                | "history.selectState"
+                | "history.undo"
+                | "history.redo"
+                | "history.deleteState"
+                | "history.newDocument"
+                | "select.float"
+        ) {
+            self.require_editing_access()?;
+        }
         let _authorization = AuthorizationScope::enter(self.authorize);
         let _document = crate::doc_path::scope(self.active().and_then(|d| d.path.as_deref()).map(std::path::Path::new));
         // Last Filter runs as the filter it repeats: journaled, recorded in an action, faded and

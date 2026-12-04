@@ -58,6 +58,8 @@ pub mod cas_transform;
 pub mod channel_options_ui;
 pub mod channel_view;
 pub mod channels_panel;
+#[cfg(target_os = "macos")]
+pub mod chieos;
 pub mod chrome_ui;
 pub mod cjk_fonts;
 pub mod clip_line_ui;
@@ -654,6 +656,9 @@ pub struct Services {
     pub append_text: Option<AppendTextFn>,
     /// OS requests (macOS open-documents / quit Apple events), polled every frame.
     pub os_events: Option<OsEventsFn>,
+    /// chieOS sign-in and Chibi panel (macOS app; `None` in tests, the CLI and other platforms).
+    #[cfg(target_os = "macos")]
+    pub chieos: Option<chieos::Panel>,
     /// The pointer position read from the OS (desktop) or from the page's drag events (web):
     /// file drops carry none, and the window gets no pointer events during an OS drag (see
     /// `file_open::DropTarget`).
@@ -2007,12 +2012,20 @@ impl PhotocraftApp {
         }
     }
 
+    /// Place a pending selection move before the document is written, as the engine's own save
+    /// commands do, so the file holds what is shown. The move was made while chieOS editing access
+    /// was verified, so it is placed even if access has lapsed since (no new edit is allowed).
+    pub(crate) fn place_pending_move(&mut self) -> Result<(), String> {
+        photocraft_engine::float_cmds::drop_floating(&mut self.session).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     /// Encodes the active document with `settings` and writes it to `path`, which becomes the
     /// document's path unless saving a copy. A copy leaves the original's path and unsaved
     /// changes intact. Returns the path and the export warnings (also shown to the user), or
     /// `None` when the save went to a background job (#2017), which finishes it in
     /// [`jobs_ui::tick`].
     pub(crate) fn write_document(&mut self, path: String, settings: &ExportSettings, copy: bool) -> Result<Option<(String, Vec<String>)>, String> {
+        self.place_pending_move()?;
         if self.background_jobs
             && let Some(save) = self.services.save_file.clone()
         {
@@ -2199,6 +2212,7 @@ impl PhotocraftApp {
     /// with an alpha channel or transparency, else 24; a DDS texture's: uncompressed without
     /// mipmaps; a JPEG's: the file's own quality, Baseline). Automation saves never prompt.
     pub fn save_automation_with(&mut self, path: Option<String>, choices: FormatChoices) -> Result<Value, String> {
+        self.place_pending_move()?;
         let target = {
             let state = self.session.active().ok_or("no document")?;
             // As File › Save: without `path` only a layered file is written back (#416).
@@ -2441,6 +2455,10 @@ impl PhotocraftApp {
         self.drop_places.extend(to_place.into_iter().map(|(name, bytes)| file_open::DropPlace::Bytes(name, bytes)));
         // Finder double-click / Open With / Dock drops (macOS open-documents events).
         self.drain_os_events(ctx);
+        #[cfg(target_os = "macos")]
+        if let Some(panel) = self.services.chieos.as_mut() {
+            panel.show(ctx, &self.session);
+        }
         // While files are dragged over the window it gets no pointer events: keep frames coming so
         // the tab strip can follow the pointer.
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
@@ -3579,6 +3597,8 @@ impl PhotocraftApp {
     }
 }
 
+#[cfg(test)]
+mod chieos_save_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 

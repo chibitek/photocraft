@@ -69,7 +69,6 @@ mod single_instance;
 // Tablet support (macOS AppKit monitor, Linux X11/Wayland, Windows barrel button).
 mod tablet;
 mod ui_state;
-mod updates;
 mod window_frame;
 
 use photocraft_engine::Session;
@@ -149,7 +148,7 @@ fn native_options(custom_titlebar: bool) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: viewport
             .with_app_id(APP_ID)
-            .with_title("PhotoCraft")
+            .with_title("chieOS Photo")
             .with_inner_size([1440.0, 900.0])
             .with_min_inner_size([760.0, 480.0])
             .with_drag_and_drop(true)
@@ -200,7 +199,7 @@ fn main() -> eframe::Result {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(done) = craft_update::self_update::finish(&craft_update::suite::PHOTOCRAFT, &std::env::args_os().skip(1).collect::<Vec<_>>()) {
         if let Err(e) = done {
-            eprintln!("PhotoCraft update helper failed: {e}");
+            eprintln!("chieOS Photo update helper failed: {e}");
             std::process::exit(1);
         }
         return Ok(());
@@ -232,7 +231,7 @@ fn main() -> eframe::Result {
     // and usage errors leave no file behind. Records logged until now are written to it first.
     if let (Some(logger), Some(dir)) = (logger, services::config_dir()) {
         match logger.attach_dir(&dir.join("logs")) {
-            Ok(path) => log::info!("PhotoCraft {}, log file {}", photocraft_engine::build_info::long_version(), path.display()),
+            Ok(path) => log::info!("chieOS Photo {}, log file {}", photocraft_engine::build_info::long_version(), path.display()),
             // Standard error only by now (`attach_dir` gave up on the file); unlike `eprintln!`, never panics.
             Err(e) => log::warn!("no log file: {e}"),
         }
@@ -266,7 +265,7 @@ fn main() -> eframe::Result {
         };
         match (single_instance::skip_reason(&context), services::config_dir()) {
             (Some(reason), _) => {
-                log::info!("running as a separate PhotoCraft: {reason}");
+                log::info!("running as a separate chieOS Photo: {reason}");
                 None
             }
             (None, None) => None,
@@ -274,12 +273,12 @@ fn main() -> eframe::Result {
                 let paths: Vec<String> = files.iter().map(|f| single_instance::absolute(f)).collect();
                 match single_instance::claim(&dir, &paths) {
                     single_instance::Launch::Forwarded => {
-                        log::info!("handed {} file(s) to the running PhotoCraft", paths.len());
+                        log::info!("handed {} file(s) to the running chieOS Photo", paths.len());
                         return Ok(());
                     }
                     single_instance::Launch::Primary(primary) => Some(primary),
                     single_instance::Launch::Standalone(reason) => {
-                        log::warn!("starting a separate PhotoCraft: {reason}");
+                        log::warn!("starting a separate chieOS Photo: {reason}");
                         None
                     }
                 }
@@ -447,7 +446,7 @@ fn main() -> eframe::Result {
     let created_in_callback = app_created.clone();
     let started_sentinel = sentinel.clone();
     let result = eframe::run_native(
-        "PhotoCraft",
+        "chieOS Photo",
         options,
         Box::new(move |cc| {
             created_in_callback.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -575,7 +574,12 @@ fn main() -> eframe::Result {
             }
             #[cfg(target_os = "macos")]
             {
-                app.services.os_events = Some(apple_events.connect(&cc.egui_ctx));
+                // chieOS sign-in: the worker reconciles the stored lease, the engine asks it before
+                // every edit, and sign-in callbacks arrive as GURL Apple events.
+                let chieos = photocraft_ui_egui::chieos::Panel::start(&cc.egui_ctx);
+                app.services.os_events = Some(apple_events.connect(&cc.egui_ctx, chieos.sender.clone()));
+                app.session.set_editing_check(Some(chieos.editing_check()));
+                app.services.chieos = Some(chieos);
                 // Quit through AppKit, not by closing the window (Touch Bar Macs, #1575, #1458).
                 app.services.quit = Some(Box::new(mac_window::terminate_later));
                 // The macOS menu bar, installed now so winit's default menu doesn't stay up.
@@ -869,7 +873,7 @@ mod tests {
             .with_fullscreen(true)
             .with_maximized(true);
         let opened = hook(saved);
-        assert_eq!(opened.fullscreen, Some(false), "Standard Screen Mode is where PhotoCraft starts");
+        assert_eq!(opened.fullscreen, Some(false), "Standard Screen Mode is where chieOS Photo starts");
         assert_eq!(opened.maximized, Some(true), "the rest of the saved geometry is kept");
         assert_eq!(opened.inner_size, Some(egui::vec2(2560.0, 1392.0)));
     }

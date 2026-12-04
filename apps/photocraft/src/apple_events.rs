@@ -1,4 +1,4 @@
-//! macOS open-documents and quit Apple events.
+//! macOS open-documents, quit and sign-in callback (GURL) Apple events.
 //!
 //! Finder double-clicks, Open With, drops on the Dock icon and `open -a PhotoCraft file.psd` don't
 //! pass paths on the command line: LaunchServices sends the running (or just-launched) app a
@@ -27,11 +27,16 @@ impl AppleEvents {
     }
 
     /// The queue the UI drains (see `Services::os_events`); events arriving later wake `ctx`.
-    pub fn connect(&self, ctx: &egui::Context) -> photocraft_ui_egui::OsEventsFn {
+    /// `chieos-photo://auth/callback` URLs (kAEGetURL) go straight to the chieOS sign-in worker,
+    /// which validates the destination, state and PKCE verifier before accepting anything.
+    pub fn connect(&self, ctx: &egui::Context, callbacks: std::sync::mpsc::Sender<photocraft_ui_egui::chieos::Request>) -> photocraft_ui_egui::OsEventsFn {
         let ctx = ctx.clone();
         self.inbox.set_wake(move || ctx.request_repaint());
         let inbox = self.inbox.clone();
         Box::new(move || {
+            for callback in inbox.drain_callbacks() {
+                let _ = callbacks.send(photocraft_ui_egui::chieos::Request::Callback(callback));
+            }
             inbox
                 .drain()
                 .into_iter()

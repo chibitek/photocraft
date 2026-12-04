@@ -308,6 +308,14 @@ pub fn drop_floating(s: &mut Session) -> Result<Value> {
         st.floating = None;
         return Ok(json!({"dropped": false}));
     };
+    // The move was made while chieOS editing access was verified (`select.float` is gated), so
+    // placing it exactly as shown is allowed even after access lapses: Save, Export and Close
+    // then write or keep the work instead of losing it. No new move can start without access.
+    s.with_editing_gate_lifted(|s| place_floating(s, f))
+}
+
+fn place_floating(s: &mut Session, f: Floating) -> Result<Value> {
+    let st = s.active_mut().ok_or(EngineError::NoDocument)?;
     st.floating = None;
     let (dx, dy) = f.offset;
     if (dx, dy) == (0, 0) {
