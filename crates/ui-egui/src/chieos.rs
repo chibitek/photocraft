@@ -7,7 +7,7 @@
 use crate::i18n::t;
 use chieos_client::{Client, Error};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -15,9 +15,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// How long a verified editing check is reused. Each full check reads and writes the Keychain,
 /// verifies the lease (RS256) and signs a proof (P-256); a brush stroke or drag runs many edits a
 /// second, so one check covers a short burst. Only that expensive work is reused: every edit still
-/// checks the process denial latch, the account generation, the wall clock against the highest
-/// time seen and the lease's expiry, so a known refusal, an account change or a clock moved back
-/// takes effect at once.
+/// checks the process denial latch, a pending sign-out, the account generation, the wall clock
+/// against the highest time this process has seen and the lease's expiry, so a known refusal, a
+/// sign-out, an account change or a clock moved back takes effect at once.
 const EDITING_CHECK_REUSE: Duration = Duration::from_secs(2);
 
 /// One verified editing check.
@@ -27,40 +27,48 @@ struct Verified {
     checked: Instant,
     /// The lease's expiry (Unix seconds).
     expires: i64,
-    /// Highest wall-clock time seen while this result was reused; an earlier time is a rollback.
-    high_water: i64,
     /// The account generation the check ran under.
     account: u64,
 }
 
-type VerifiedCheck = Arc<Mutex<Option<Verified>>>;
+/// The editing check's state in this process.
+#[derive(Default)]
+struct EditingCache {
+    /// The verified result being reused, if any.
+    hit: Option<Verified>,
+    /// Highest wall-clock time any editing check in this process has seen. Never lowered, not
+    /// even when the cached result is dropped or the account changes: an earlier time is a clock
+    /// rollback and refuses editing without consulting anything else. (The Keychain's high-water
+    /// mark only moves on a full check, so a time reached through cache hits is not in it.)
+    seen: i64,
+}
+
+type VerifiedCheck = Arc<Mutex<EditingCache>>;
 
 /// Whether editing is allowed, reusing a recent verified result from `cache` for the expensive
 /// part only. `denied` is the cheap process-wide refusal latch; `full` is the complete check.
 fn cached_access(cache: &VerifiedCheck, account: u64, at: Instant, now: i64, denied: impl Fn() -> bool, full: impl FnOnce() -> Option<i64>) -> bool {
-    let Ok(mut last) = cache.lock() else { return false };
-    if denied() {
-        *last = None;
+    let Ok(mut cache) = cache.lock() else { return false };
+    if denied() || now < cache.seen || now < 0 {
+        cache.hit = None;
         return false;
     }
-    if let Some(hit) = last.as_mut()
+    cache.seen = now;
+    if let Some(hit) = cache.hit
         && hit.account == account
         && at >= hit.checked
         && at.saturating_duration_since(hit.checked) < EDITING_CHECK_REUSE
-        && now >= hit.high_water
         && now < hit.expires
     {
-        hit.high_water = now;
         return true;
     }
-    // Anything else, a clock moved back included, runs the full check, which persists and
-    // enforces the stored high-water mark itself.
-    *last = full().filter(|expires| now < *expires).map(|expires| Verified { checked: at, expires, high_water: now, account });
+    // Anything else runs the full check, which also enforces the stored high-water mark.
+    cache.hit = full().filter(|expires| now < *expires).map(|expires| Verified { checked: at, expires, account });
     // A refusal that landed while the full check ran wins.
     if denied() {
-        *last = None;
+        cache.hit = None;
     }
-    last.is_some()
+    cache.hit.is_some()
 }
 
 /// What the worker does with a request, decided before it touches credentials or the network.
@@ -126,6 +134,11 @@ pub struct Panel {
     account: u64,
     /// Shared with the engine's editing check (see [`EDITING_CHECK_REUSE`]).
     verified: VerifiedCheck,
+    /// Sign-outs requested but not yet carried out by the worker. Raised when Sign out is
+    /// clicked and lowered only after the worker has cleared the stored session, so editing is
+    /// refused from the click on, even while the logout request is queued or in flight and the
+    /// stored lease would still verify.
+    signing_out: Arc<AtomicUsize>,
 }
 
 fn now() -> i64 {
@@ -152,6 +165,8 @@ impl Panel {
         let wake = ctx.clone();
         let generation = Arc::new(AtomicU64::new(0));
         let worker_generation = generation.clone();
+        let signing_out = Arc::new(AtomicUsize::new(0));
+        let worker_signing_out = signing_out.clone();
         std::thread::spawn(move || {
             let mut client = Client::open(now());
             if let Ok(client) = client.as_mut()
@@ -179,6 +194,7 @@ impl Panel {
                         continue;
                     }
                 };
+                let is_sign_out = matches!(request, Request::SignOut);
                 let result = match admit(&request, &worker_generation) {
                     Admission::Stale => Ok(Reply::Status(STALE.into())),
                     admission => {
@@ -192,6 +208,11 @@ impl Panel {
                         }
                     }
                 };
+                if is_sign_out {
+                    // The stored session is cleared now (Client::sign_out clears it whatever the
+                    // server said), so the full editing check refuses on its own from here.
+                    worker_signing_out.fetch_sub(1, Ordering::SeqCst);
+                }
                 let reply = result.unwrap_or_else(|error| Reply::Status(error.to_string()));
                 let _ = replies.send(reply);
                 wake.request_repaint();
@@ -210,6 +231,7 @@ impl Panel {
             generation,
             account: 0,
             verified: VerifiedCheck::default(),
+            signing_out,
         }
     }
 
@@ -223,7 +245,7 @@ impl Panel {
         self.memory.clear();
         self.share_document = false;
         if let Ok(mut verified) = self.verified.lock() {
-            *verified = None;
+            verified.hit = None;
         }
     }
 
@@ -268,13 +290,30 @@ impl Panel {
     /// The engine's editing check: true while the stored 14-day offline lease verifies. A
     /// verified result is reused for [`EDITING_CHECK_REUSE`] so painting stays responsive.
     pub fn editing_check(&self) -> photocraft_engine::EditingCheck {
+        Arc::new(self.editing_check_with(chieos_client::access_denied_in_process, |now| chieos_client::stored_offline_access(now).ok()))
+    }
+
+    /// [`Self::editing_check`] with the client's denial latch and full lease check supplied.
+    fn editing_check_with<L: Fn() -> bool, F: Fn(i64) -> Option<i64>>(&self, latch: L, full: F) -> impl Fn() -> bool + use<L, F> {
         let cache = self.verified.clone();
         let generation = self.generation.clone();
-        Arc::new(move || {
+        let signing_out = self.signing_out.clone();
+        move || {
             let now = now();
             let account = generation.load(Ordering::SeqCst);
-            cached_access(&cache, account, Instant::now(), now, chieos_client::access_denied_in_process, || chieos_client::stored_offline_access(now).ok())
-        })
+            let denied = || latch() || signing_out.load(Ordering::SeqCst) > 0;
+            cached_access(&cache, account, Instant::now(), now, denied, || full(now))
+        }
+    }
+
+    /// Sign out: editing is refused and nothing more is sent or shown for this account from now
+    /// on, not from when the logout request returns. If the worker has stopped, editing stays
+    /// refused (the stored session was never cleared, so refusing is what sign-out asked for).
+    fn request_sign_out(&mut self) {
+        self.signing_out.fetch_add(1, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.clear_account_state();
+        self.send(Request::SignOut);
     }
 
     fn send(&mut self, request: Request) {
@@ -313,10 +352,7 @@ impl Panel {
                         self.send(Request::Reconcile);
                     }
                     if ui.button(t("Sign out")).clicked() {
-                        // Advance now so nothing more is sent or shown for this account.
-                        self.generation.fetch_add(1, Ordering::SeqCst);
-                        self.clear_account_state();
-                        self.send(Request::SignOut);
+                        self.request_sign_out();
                     }
                 });
                 ui.separator();
@@ -427,6 +463,7 @@ mod tests {
             generation: Arc::new(AtomicU64::new(0)),
             account: 0,
             verified: VerifiedCheck::default(),
+            signing_out: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -457,31 +494,60 @@ mod tests {
         // Lease expiry inside the window still refuses at once.
         assert!(!cached_access(&cache, 0, t0 + EDITING_CHECK_REUSE, 2000, NEVER, || None));
         // A failed check is never cached.
-        assert!(!cached_access(&cache, 0, t0, 1000, NEVER, || None));
-        assert!(cache.lock().unwrap().is_none());
+        assert!(!cached_access(&cache, 0, t0 + EDITING_CHECK_REUSE, 2000, NEVER, || None));
+        assert!(cache.lock().unwrap().hit.is_none());
     }
 
     #[test]
     fn a_cached_check_never_hides_a_clock_rollback() {
         // Review of 4bf6eb26e: a hit at wall time 900, after a check at 1000, was accepted.
+        // A rollback is now refused outright, whatever the full check would say.
         let cache = VerifiedCheck::default();
         let t0 = Instant::now();
+        let accepts = || Some(2000);
+        assert!(cached_access(&cache, 0, t0, 1000, NEVER, accepts));
+        assert!(!cached_access(&cache, 0, t0 + Duration::from_millis(500), 900, NEVER, accepts));
+        // A forward step inside the window is a cache hit; a later step back is still caught.
         let full_ran = std::cell::Cell::new(false);
-        assert!(cached_access(&cache, 0, t0, 1000, NEVER, || Some(2000)));
-        // The full check (which enforces the stored high-water mark) refuses a rollback.
-        let refuses_rollback = || {
+        let counted = || {
             full_ran.set(true);
-            None
+            Some(2000)
         };
-        assert!(!cached_access(&cache, 0, t0 + Duration::from_millis(500), 900, NEVER, refuses_rollback));
-        assert!(full_ran.get(), "a rollback must reach the full check");
-        // A hit raises the cached high-water mark, so a later step back is caught too.
-        assert!(cached_access(&cache, 0, t0, 1000, NEVER, || Some(2000)));
-        full_ran.set(false);
-        assert!(cached_access(&cache, 0, t0 + Duration::from_millis(100), 1001, NEVER, refuses_rollback));
+        assert!(cached_access(&cache, 0, t0, 1000, NEVER, accepts));
+        assert!(cached_access(&cache, 0, t0 + Duration::from_millis(100), 1001, NEVER, counted));
         assert!(!full_ran.get(), "a forward step inside the window is a cache hit");
-        assert!(!cached_access(&cache, 0, t0 + Duration::from_millis(200), 1000, NEVER, refuses_rollback));
-        assert!(full_ran.get());
+        assert!(!cached_access(&cache, 0, t0 + Duration::from_millis(200), 1000, NEVER, accepts));
+    }
+
+    #[test]
+    fn a_rollback_after_a_cache_hit_is_refused_even_by_a_lenient_full_check() {
+        // Review of 30a42df8d: full check at 1000 (stored high-water 1000), cache hit at 1001,
+        // then the clock back to 1000. The stored mark never saw 1001, so the full check alone
+        // accepts 1000. The process-wide mark refuses it, and keeps refusing until time passes it.
+        let cache = VerifiedCheck::default();
+        let t0 = Instant::now();
+        let stored_high_water = std::cell::Cell::new(i64::MIN);
+        // Models the storage rule: refuse an earlier time than the stored mark, else record it.
+        let storage_check = |now: i64| {
+            if now < stored_high_water.get() {
+                return None;
+            }
+            stored_high_water.set(now);
+            Some(2000)
+        };
+        assert!(cached_access(&cache, 0, t0, 1000, NEVER, || storage_check(1000)));
+        assert!(cached_access(&cache, 0, t0 + Duration::from_millis(100), 1001, NEVER, || storage_check(1001)));
+        assert_eq!(stored_high_water.get(), 1000, "a cache hit does not reach the stored mark");
+        assert!(storage_check(1000).is_some(), "the stored rule alone would accept the rollback");
+        assert!(!cached_access(&cache, 0, t0 + Duration::from_millis(200), 1000, NEVER, || storage_check(1000)));
+        // Dropping the cached result (as an account change does) does not forget the mark.
+        cache.lock().unwrap().hit = None;
+        assert!(!cached_access(&cache, 0, t0 + EDITING_CHECK_REUSE, 1000, NEVER, || storage_check(1000)));
+        assert!(!cached_access(&cache, 1, t0 + EDITING_CHECK_REUSE, 1000, NEVER, || Some(2000)));
+        // Once the clock passes the mark again, editing resumes.
+        assert!(cached_access(&cache, 0, t0 + EDITING_CHECK_REUSE, 1001, NEVER, || storage_check(1001)));
+        // A clock that cannot be read never grants editing.
+        assert!(!cached_access(&VerifiedCheck::default(), 0, t0, -1, NEVER, || Some(2000)));
     }
 
     #[test]
@@ -493,7 +559,7 @@ mod tests {
         // A refusal (sign-out, server denial, failed account change) lands inside the window.
         denied.set(true);
         assert!(!cached_access(&cache, 0, t0 + Duration::from_millis(100), 1000, || denied.get(), || Some(2000)));
-        assert!(cache.lock().unwrap().is_none(), "the cached approval is dropped");
+        assert!(cache.lock().unwrap().hit.is_none(), "the cached approval is dropped");
         // A refusal that lands while the full check runs wins over its result.
         let cache = VerifiedCheck::default();
         let late = std::cell::Cell::new(false);
@@ -502,7 +568,7 @@ mod tests {
             Some(2000)
         };
         assert!(!cached_access(&cache, 0, t0, 1000, || late.get(), full));
-        assert!(cache.lock().unwrap().is_none());
+        assert!(cache.lock().unwrap().hit.is_none());
     }
 
     #[test]
@@ -563,9 +629,35 @@ mod tests {
     #[test]
     fn signing_out_drops_the_cached_check() {
         let mut p = panel();
-        *p.verified.lock().unwrap() = Some(Verified { checked: Instant::now(), expires: i64::MAX, high_water: 0, account: 0 });
+        p.verified.lock().unwrap().hit = Some(Verified { checked: Instant::now(), expires: i64::MAX, account: 0 });
         transition(&mut p, Reply::AccountChanged("Signed out.".into()));
-        assert!(p.verified.lock().unwrap().is_none());
+        assert!(p.verified.lock().unwrap().hit.is_none());
+    }
+
+    #[test]
+    fn editing_is_refused_from_the_sign_out_click_not_when_logout_returns() {
+        // Review of 30a42df8d: after Sign out, the next edit ran a fresh full check that the
+        // still-stored lease passed, because the client only clears it once the logout request
+        // returns. The pending sign-out now refuses first, without running the full check.
+        let mut p = panel();
+        let check = p.editing_check_with(|| false, |_| Some(i64::MAX));
+        assert!(check(), "signed in: editing allowed");
+        p.request_sign_out();
+        let full_ran = std::cell::Cell::new(false);
+        let check = p.editing_check_with(
+            || false,
+            |_| {
+                full_ran.set(true);
+                Some(i64::MAX)
+            },
+        );
+        assert!(!check(), "the stored lease still verifies, but sign-out is pending");
+        assert!(!full_ran.get());
+        assert!(p.verified.lock().unwrap().hit.is_none());
+        // The worker lowers the counter only after Client::sign_out has cleared the session,
+        // which also sets the process denial latch; the full check then refuses on its own.
+        p.signing_out.fetch_sub(1, Ordering::SeqCst);
+        assert!(!p.editing_check_with(|| true, |_| Some(i64::MAX))());
     }
 
     #[test]
@@ -591,11 +683,11 @@ mod tests {
             p.prompt = "A's draft".into();
             p.memory = "A's memory draft".into();
             p.share_document = true;
-            *p.verified.lock().unwrap() = Some(Verified { checked: Instant::now(), expires: i64::MAX, high_water: 0, account: 0 });
+            p.verified.lock().unwrap().hit = Some(Verified { checked: Instant::now(), expires: i64::MAX, account: 0 });
             let status = error.to_string();
             transition(&mut p, account_transition::<()>(Err(error), "Signed in."));
             assert!(p.answer.is_empty() && p.prompt.is_empty() && p.memory.is_empty(), "{status}");
-            assert!(!p.share_document && p.verified.lock().unwrap().is_none(), "{status}");
+            assert!(!p.share_document && p.verified.lock().unwrap().hit.is_none(), "{status}");
             assert_eq!(p.status, status, "the failure is still reported");
             // A reply for the previous account that lands afterwards is dropped too.
             p.apply(Reply::Answer("A's late answer".into(), before));
