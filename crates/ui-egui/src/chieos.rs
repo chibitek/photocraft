@@ -8,7 +8,31 @@ use crate::i18n::t;
 use chieos_client::{Client, Error};
 use serde_json::{Value, json};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// How long a verified editing check is reused. Each full check reads and writes the Keychain,
+/// verifies the lease (RS256) and signs a proof (P-256); a brush stroke or drag runs many edits a
+/// second, so one check covers a short burst. Never reused past the lease's own expiry, and
+/// dropped at once on sign-in or sign-out.
+const EDITING_CHECK_REUSE: Duration = Duration::from_secs(2);
+
+/// The last verified editing check: when it ran, and the lease expiry (Unix seconds) it reported.
+type VerifiedCheck = Arc<Mutex<Option<(Instant, i64)>>>;
+
+/// Whether editing is allowed, reusing a recent verified result from `cache`.
+fn cached_access(cache: &VerifiedCheck, at: Instant, now: i64, full: impl FnOnce() -> Option<i64>) -> bool {
+    let Ok(mut last) = cache.lock() else { return false };
+    if let Some((checked, expires)) = *last
+        && at.saturating_duration_since(checked) < EDITING_CHECK_REUSE
+        && at >= checked
+        && now < expires
+    {
+        return true;
+    }
+    *last = full().filter(|expires| now < *expires).map(|expires| (at, expires));
+    last.is_some()
+}
 
 /// Layer names shared at most, so a huge document cannot flood the request.
 const MAX_SHARED_LAYERS: usize = 200;
@@ -18,16 +42,20 @@ pub enum Request {
     Callback(String),
     Reconcile,
     SignOut,
-    Chat(Value),
-    Recall(String),
-    Remember(String),
+    /// Account-scoped requests carry the panel's account generation, echoed in the reply, so a
+    /// reply that lands after a sign-in or sign-out is dropped instead of shown to the new account.
+    Chat(Value, u64),
+    Recall(String, u64),
+    Remember(String, u64),
 }
 
 enum Reply {
     Url(String),
     Status(String),
-    Answer(String),
-    Memory(String),
+    Answer(String, u64),
+    Memory(String, u64),
+    /// Signed in (possibly as someone else) or signed out: everything account-scoped is cleared.
+    AccountChanged(String),
 }
 
 pub struct Panel {
@@ -40,6 +68,10 @@ pub struct Panel {
     answer: String,
     share_document: bool,
     memory: String,
+    /// Bumped on every sign-in and sign-out; replies from an older generation are discarded.
+    account: u64,
+    /// Shared with the engine's editing check (see [`EDITING_CHECK_REUSE`]).
+    verified: VerifiedCheck,
 }
 
 fn now() -> i64 {
@@ -110,12 +142,60 @@ impl Panel {
             answer: String::new(),
             share_document: false,
             memory: String::new(),
+            account: 0,
+            verified: VerifiedCheck::default(),
         }
     }
 
-    /// The engine's editing check: true while the stored 14-day offline lease verifies.
+    /// Forget everything that belongs to the account that was signed in: Chibi's answer or
+    /// recalled memory, unsent drafts and document-sharing consent. Replies still in flight for
+    /// it are dropped by generation.
+    fn clear_account_state(&mut self) {
+        self.account = self.account.wrapping_add(1);
+        self.prompt.clear();
+        self.answer.clear();
+        self.memory.clear();
+        self.share_document = false;
+        if let Ok(mut verified) = self.verified.lock() {
+            *verified = None;
+        }
+    }
+
+    /// Apply one worker reply; returns a URL to open in the browser.
+    fn apply(&mut self, reply: Reply) -> Option<String> {
+        self.busy = false;
+        match reply {
+            Reply::Url(url) => {
+                self.status = t("Complete sign-in in your browser.").into();
+                return Some(url);
+            }
+            Reply::Status(status) => self.status = status,
+            Reply::AccountChanged(status) => {
+                self.clear_account_state();
+                self.status = status;
+            }
+            Reply::Answer(answer, account) if account == self.account => {
+                self.answer = answer;
+                self.status = t("Chibi replied.").into();
+            }
+            Reply::Memory(memory, account) if account == self.account => {
+                self.answer = memory;
+                self.status = t("Memory request completed.").into();
+            }
+            // From before a sign-in or sign-out: not this account's to show.
+            Reply::Answer(..) | Reply::Memory(..) => {}
+        }
+        None
+    }
+
+    /// The engine's editing check: true while the stored 14-day offline lease verifies. A
+    /// verified result is reused for [`EDITING_CHECK_REUSE`] so painting stays responsive.
     pub fn editing_check(&self) -> photocraft_engine::EditingCheck {
-        std::sync::Arc::new(|| chieos_client::stored_offline_access(now()).is_ok())
+        let cache = self.verified.clone();
+        Arc::new(move || {
+            let now = now();
+            cached_access(&cache, Instant::now(), now, || chieos_client::stored_offline_access(now).ok())
+        })
     }
 
     fn send(&mut self, request: Request) {
@@ -129,21 +209,8 @@ impl Panel {
 
     pub fn show(&mut self, ctx: &egui::Context, session: &photocraft_engine::Session) {
         while let Ok(reply) = self.replies.try_recv() {
-            self.busy = false;
-            match reply {
-                Reply::Url(url) => {
-                    ctx.open_url(egui::OpenUrl::new_tab(url));
-                    self.status = t("Complete sign-in in your browser.").into();
-                }
-                Reply::Status(status) => self.status = status,
-                Reply::Answer(answer) => {
-                    self.answer = answer;
-                    self.status = t("Chibi replied.").into();
-                }
-                Reply::Memory(memory) => {
-                    self.answer = memory;
-                    self.status = t("Memory request completed.").into();
-                }
+            if let Some(url) = self.apply(reply) {
+                ctx.open_url(egui::OpenUrl::new_tab(url));
             }
         }
         if !self.open {
@@ -166,6 +233,7 @@ impl Panel {
                         self.send(Request::Reconcile);
                     }
                     if ui.button(t("Sign out")).clicked() {
+                        self.clear_account_state();
                         self.send(Request::SignOut);
                     }
                 });
@@ -182,7 +250,7 @@ impl Panel {
                         prompt.push_str("\n\n");
                         prompt.push_str(&document_context(&st.doc));
                     }
-                    self.send(Request::Chat(json!({"prompt": prompt})));
+                    self.send(Request::Chat(json!({"prompt": prompt}), self.account));
                 }
                 if !self.answer.is_empty() {
                     egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
@@ -195,10 +263,10 @@ impl Panel {
                 ui.label(t("Saving sends this exact note to your private Chibi memory. It does not promote it to your team or company."));
                 ui.horizontal(|ui| {
                     if ui.add_enabled(!self.memory.trim().is_empty(), egui::Button::new(t("Recall memory"))).clicked() {
-                        self.send(Request::Recall(self.memory.clone()));
+                        self.send(Request::Recall(self.memory.clone(), self.account));
                     }
                     if ui.add_enabled(!self.memory.trim().is_empty(), egui::Button::new(t("Save private note"))).clicked() {
-                        self.send(Request::Remember(self.memory.clone()));
+                        self.send(Request::Remember(self.memory.clone(), self.account));
                     }
                 });
             });
@@ -210,23 +278,23 @@ impl Panel {
 fn execute(client: &mut Client, request: Request) -> chieos_client::Result<Reply> {
     match request {
         Request::SignIn(provider) => client.sign_in_url(provider).map(Reply::Url),
-        Request::Callback(url) => client.accept_callback(&url, now()).map(|_| Reply::Status("Signed in. Editing access verified.".into())),
+        Request::Callback(url) => client.accept_callback(&url, now()).map(|_| Reply::AccountChanged("Signed in. Editing access verified.".into())),
         Request::Reconcile => client.reconcile(now()).map(|_| Reply::Status("Editing access verified.".into())),
-        Request::SignOut => client.sign_out().map(|_| Reply::Status("Signed out. Local save and export remain available.".into())),
-        Request::Chat(body) => {
+        Request::SignOut => client.sign_out().map(|_| Reply::AccountChanged("Signed out. Local save and export remain available.".into())),
+        Request::Chat(body, account) => {
             client.refresh(now())?;
             let answer = client.chibi("/api/ask-bill/chat", &body, now())?;
-            Ok(Reply::Answer(answer["answer"].as_str().ok_or(Error::Invalid)?.into()))
+            Ok(Reply::Answer(answer["answer"].as_str().ok_or(Error::Invalid)?.into(), account))
         }
-        Request::Recall(query) => {
+        Request::Recall(query, account) => {
             client.refresh(now())?;
             let response = client.chibi("/api/ask-bill/memory/recall", &json!({"query": query, "limit": 6}), now())?;
-            Ok(Reply::Memory(response["context"].as_str().ok_or(Error::Invalid)?.into()))
+            Ok(Reply::Memory(response["context"].as_str().ok_or(Error::Invalid)?.into(), account))
         }
-        Request::Remember(content) => {
+        Request::Remember(content, account) => {
             client.refresh(now())?;
             client.chibi("/api/ask-bill/memory/write", &json!({"kind": "fact", "content": content, "scope": "private", "explicit_promote": false}), now())?;
-            Ok(Reply::Memory("Saved to private memory.".into()))
+            Ok(Reply::Memory("Saved to private memory.".into(), account))
         }
     }
 }
@@ -244,5 +312,80 @@ mod tests {
         assert!(text.contains("64 x 32 px"), "{text}");
         assert!(text.contains("Logo"), "{text}");
         assert!(text.len() < 2000, "metadata only");
+    }
+
+    fn panel() -> Panel {
+        let (sender, _requests) = mpsc::channel();
+        let (_replies, incoming) = mpsc::channel();
+        Panel {
+            open: true,
+            sender,
+            replies: incoming,
+            busy: false,
+            status: String::new(),
+            prompt: String::new(),
+            answer: String::new(),
+            share_document: false,
+            memory: String::new(),
+            account: 0,
+            verified: VerifiedCheck::default(),
+        }
+    }
+
+    #[test]
+    fn a_verified_check_is_reused_briefly_and_never_past_expiry() {
+        let cache = VerifiedCheck::default();
+        let t0 = Instant::now();
+        let calls = std::cell::Cell::new(0);
+        let ok = |expires| {
+            calls.set(calls.get() + 1);
+            Some(expires)
+        };
+        assert!(cached_access(&cache, t0, 1000, || ok(2000)));
+        // Within the reuse window: no new Keychain / crypto check.
+        assert!(cached_access(&cache, t0 + Duration::from_millis(500), 1000, || ok(2000)));
+        assert_eq!(calls.get(), 1);
+        // After the window: checked again.
+        assert!(cached_access(&cache, t0 + EDITING_CHECK_REUSE, 1002, || ok(2000)));
+        assert_eq!(calls.get(), 2);
+        // Lease expiry inside the window still refuses at once.
+        assert!(!cached_access(&cache, t0 + EDITING_CHECK_REUSE, 2000, || None));
+        // A failed check is never cached.
+        assert!(!cached_access(&cache, t0, 1000, || None));
+        assert!(cache.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn signing_out_drops_the_cached_check() {
+        let mut p = panel();
+        *p.verified.lock().unwrap() = Some((Instant::now(), i64::MAX));
+        p.apply(Reply::AccountChanged("Signed out.".into()));
+        assert!(p.verified.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn an_account_change_clears_private_chibi_content() {
+        let mut p = panel();
+        p.apply(Reply::Memory("A's recalled note".into(), 0));
+        p.prompt = "A's draft".into();
+        p.memory = "A's memory draft".into();
+        p.share_document = true;
+        assert_eq!(p.answer, "A's recalled note");
+        // Signing out, or a sign-in callback (maybe as someone else), clears it all.
+        p.apply(Reply::AccountChanged("Signed out.".into()));
+        assert!(p.answer.is_empty() && p.prompt.is_empty() && p.memory.is_empty());
+        assert!(!p.share_document, "document-sharing consent does not carry over");
+    }
+
+    #[test]
+    fn a_reply_from_before_the_account_change_is_dropped() {
+        let mut p = panel();
+        let before = p.account;
+        p.apply(Reply::AccountChanged("Signed in.".into()));
+        p.apply(Reply::Answer("for the previous account".into(), before));
+        p.apply(Reply::Memory("previous account's memory".into(), before));
+        assert!(p.answer.is_empty(), "a stale reply must not restore the old account's content");
+        p.apply(Reply::Answer("for this account".into(), p.account));
+        assert_eq!(p.answer, "for this account");
     }
 }

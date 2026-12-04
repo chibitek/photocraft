@@ -781,7 +781,21 @@ impl Session {
         }
         // Undo, Redo and History steps change the document without going through `edit`; a new
         // document is creation, gated as in chieOS PDF. Opening files and recovery stay available.
-        if matches!(id, "file.new" | "edit.undo" | "edit.redo" | "history.stepForward" | "history.stepBackward" | "history.selectState") {
+        // Session::undo/redo also refuse on their own, so every History path is covered.
+        if matches!(
+            id,
+            "file.new"
+                | "edit.undo"
+                | "edit.redo"
+                | "history.stepForward"
+                | "history.stepBackward"
+                | "history.selectState"
+                | "history.undo"
+                | "history.redo"
+                | "history.deleteState"
+                | "history.newDocument"
+                | "select.float"
+        ) {
             self.require_editing_access()?;
         }
         let _authorization = AuthorizationScope::enter(self.authorize);

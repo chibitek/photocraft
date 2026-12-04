@@ -308,6 +308,10 @@ pub fn drop_floating(s: &mut Session) -> Result<Value> {
         st.floating = None;
         return Ok(json!({"dropped": false}));
     };
+    // Dropping writes the piece into the document. Without chieOS editing access refuse before
+    // clearing it, so the pending move is kept, not lost.
+    s.require_editing_access()?;
+    let st = s.active_mut().ok_or(EngineError::NoDocument)?;
     st.floating = None;
     let (dx, dy) = f.offset;
     if (dx, dy) == (0, 0) {
@@ -361,6 +365,10 @@ pub(crate) fn before_command(s: &mut Session, id: &str) -> Result<Option<Value>>
             Ok(None)
         }
         _ if keeps_floating(id) => Ok(None),
+        // Without chieOS editing access the piece can't be dropped into the document. Leave it
+        // floating so commands that must stay available (save, export, recovery) still run and
+        // the pending move survives until access returns; editing commands are refused anyway.
+        _ if s.require_editing_access().is_err() => Ok(None),
         _ => drop_floating(s).map(|_| None),
     }
 }

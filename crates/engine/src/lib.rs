@@ -1069,7 +1069,8 @@ impl Session {
 
     pub fn undo(&mut self) -> bool {
         // A background job is computing from the current state: it must not move under it.
-        if self.active_job().is_some() {
+        // Without chieOS editing access the document must not change, whichever command steps.
+        if self.active_job().is_some() || self.require_editing_access().is_err() {
             return false;
         }
         let Some(st) = self.active_mut() else { return false };
@@ -1107,7 +1108,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> bool {
-        if self.active_job().is_some() {
+        if self.active_job().is_some() || self.require_editing_access().is_err() {
             return false;
         }
         let Some(st) = self.active_mut() else { return false };

@@ -62,3 +62,48 @@ fn no_check_means_editing_is_open() {
     s.execute("edit.fill", json!({"color": "#ff0000"})).unwrap();
     s.execute("edit.undo", json!({})).unwrap();
 }
+
+#[test]
+fn history_panel_commands_are_refused_without_access() {
+    let (mut s, allowed) = gated();
+    s.execute("edit.fill", json!({"color": "#00ff00"})).unwrap();
+    s.execute("edit.undo", json!({})).unwrap();
+    allowed.store(false, Ordering::SeqCst);
+    let doc = s.active().unwrap().doc.clone();
+    let states = s.active().unwrap().history.entries().len();
+    assert!(locked(s.execute("history.undo", json!({}))));
+    assert!(locked(s.execute("history.redo", json!({}))));
+    assert!(locked(s.execute("history.deleteState", json!({"state": 1}))));
+    assert!(locked(s.execute("history.newDocument", json!({}))));
+    // The shared stepping methods refuse too, whatever calls them.
+    assert!(!s.undo());
+    assert!(!s.redo());
+    assert!(Arc::ptr_eq(&s.active().unwrap().doc, &doc), "the document is unchanged");
+    assert_eq!(s.active().unwrap().history.entries().len(), states);
+    assert_eq!(s.documents().len(), 1);
+}
+
+#[test]
+fn saving_without_access_keeps_a_pending_move() {
+    let (mut s, allowed) = gated();
+    s.execute("select.all", json!({})).unwrap();
+    s.execute("select.float", json!({"dx": 3, "dy": 2})).unwrap();
+    allowed.store(false, Ordering::SeqCst);
+    // A new move is an edit and is refused; the pending one stays as it was.
+    assert!(locked(s.execute("select.float", json!({"dx": 1, "dy": 0}))));
+    let dir = std::env::temp_dir().join(format!("chieos-gate-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("copy.png");
+    s.execute("file.saveACopy", json!({"path": path.to_str().unwrap(), "layers": false})).unwrap();
+    assert!(path.exists(), "Save a Copy still writes the file");
+    let f = crate::float_cmds::floating(s.active().unwrap()).expect("the pending move survives the save");
+    assert_eq!(f.offset, (3, 2));
+    // Dropping it explicitly is an edit: refused, and still not lost.
+    assert!(locked(s.execute("select.drop", json!({}))));
+    assert!(crate::float_cmds::floating(s.active().unwrap()).is_some());
+    // Access back: the move drops into the document.
+    allowed.store(true, Ordering::SeqCst);
+    let r = s.execute("select.drop", json!({})).unwrap();
+    assert_eq!(r["dropped"], json!(true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
