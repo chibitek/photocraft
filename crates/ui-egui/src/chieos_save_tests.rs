@@ -76,3 +76,24 @@ fn a_copy_without_access_writes_the_pending_move() {
     assert!(photocraft_engine::float_cmds::floating(app.session.active().unwrap()).is_none());
     assert!(app.run("edit.fill", json!({"color": "#00ff00"})).is_err());
 }
+
+#[test]
+fn denied_save_reopens_layered_psd_from_disk_with_pending_pixels() {
+    let written = Rc::new(RefCell::new(Vec::new()));
+    let (mut app, allowed) = app(written);
+    app.services.write = Some(Box::new(|path, bytes| std::fs::write(path, bytes).map_err(|e| e.to_string())));
+    app.run("select.rect", json!({"x": 0, "y": 0, "width": 5, "height": 5})).unwrap();
+    app.run("select.float", json!({"dx": 6, "dy": 3})).unwrap();
+    let shown = photocraft_engine::float_cmds::displayed(app.session.active().unwrap(), (0, 0)).unwrap();
+    let path = std::env::temp_dir().join(format!("chieos-denied-save-{}.psd", std::process::id()));
+    allowed.store(false, Ordering::SeqCst);
+    crate::menus::invoke(&mut app, &egui::Context::default(), "file.saveAs", json!({"path": path})).unwrap();
+    drop(app);
+    let bytes = std::fs::read(&path).unwrap();
+    let reopened = photocraft_io::import("kept.psd", &bytes).unwrap().document;
+    assert_eq!(flat(&reopened), flat(&shown));
+    let names = |doc: &photocraft_doc::Document| doc.walk().into_iter().map(|(_, _, l)| l.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&reopened), names(&shown));
+    assert_eq!(reopened.size, shown.size);
+    std::fs::remove_file(path).unwrap();
+}

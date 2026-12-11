@@ -39,6 +39,14 @@ impl Client {
     }
 
     pub fn accept_callback(&mut self, callback: &str, now: i64) -> Result<i64> {
+        self.accept_callback_with(callback, now, SecureState::save)
+    }
+
+    fn accept_callback_with(&mut self, callback: &str, now: i64, persist: impl FnOnce(&mut SecureState) -> Result<()>) -> Result<i64> {
+        // A callback starts a new account boundary even if exchange, key retrieval or
+        // enrollment fails. Never persist a new credential beside the previous lease.
+        self.state.clear_session();
+        persist(&mut self.state)?;
         let exchange = self.pending.take().ok_or(Error::Invalid)?.exchange(callback)?;
         let response = self.post("/auth/native/exchange", &exchange, false, None)?;
         self.accept_session(&response, now)?;
@@ -301,4 +309,34 @@ fn string<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
 
 fn wall_clock() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(-1, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+
+    #[test]
+    fn failed_callback_persists_empty_previous_session_before_exchange() {
+        let mut state = SecureState::new(1000).unwrap();
+        state.access_token = "test-old-access".into();
+        state.durable_session = "test-old-session".into();
+        state.lease = "test-old-lease".into();
+        state.denied = false;
+        state.binding = Some(LeaseBinding {
+            identity: Identity { user: "account-a".into(), organization: "example".into() },
+            installation: state.installation.clone(), key: state.key_id.clone(),
+        });
+        let mut client = Client { agent: ureq::Agent::new_with_defaults(), state, pending: None, clock: wall_clock };
+        let persisted = std::cell::Cell::new(false);
+        let result = client.accept_callback_with("invalid", 1000, |state| {
+            assert!(state.denied && state.binding.is_none());
+            assert!(state.lease.is_empty() && state.access_token.is_empty() && state.durable_session.is_empty());
+            persisted.set(true);
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(persisted.get());
+        assert!(!client.has_session());
+        assert!(client.state.binding.is_none() && client.state.denied);
+    }
 }

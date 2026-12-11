@@ -141,6 +141,18 @@ pub struct Panel {
     signing_out: Arc<AtomicUsize>,
 }
 
+/// Release pending denial only after the initialized client has actually handled logout.
+fn execute_available(client: &mut chieos_client::Result<Client>, request: Request, signing_out: &AtomicUsize) -> chieos_client::Result<Reply> {
+    let client = client.as_mut().map_err(|_| Error::Storage)?;
+    let is_sign_out = matches!(request, Request::SignOut);
+    let result = execute(client, request);
+    if is_sign_out {
+        // Client::sign_out sets process denial even when persistence or the network fails.
+        signing_out.fetch_sub(1, Ordering::SeqCst);
+    }
+    result
+}
+
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(-1, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
@@ -194,7 +206,6 @@ impl Panel {
                         continue;
                     }
                 };
-                let is_sign_out = matches!(request, Request::SignOut);
                 let result = match admit(&request, &worker_generation) {
                     Admission::Stale => Ok(Reply::Status(STALE.into())),
                     admission => {
@@ -202,17 +213,9 @@ impl Panel {
                             // Let the panel clear the previous account before the exchange runs.
                             wake.request_repaint();
                         }
-                        match client.as_mut() {
-                            Ok(client) => execute(client, request),
-                            Err(_) => Err(Error::Storage),
-                        }
+                        execute_available(&mut client, request, &worker_signing_out)
                     }
                 };
-                if is_sign_out {
-                    // The stored session is cleared now (Client::sign_out clears it whatever the
-                    // server said), so the full editing check refuses on its own from here.
-                    worker_signing_out.fetch_sub(1, Ordering::SeqCst);
-                }
                 let reply = result.unwrap_or_else(|error| Reply::Status(error.to_string()));
                 let _ = replies.send(reply);
                 wake.request_repaint();
@@ -658,6 +661,17 @@ mod tests {
         // which also sets the process denial latch; the full check then refuses on its own.
         p.signing_out.fetch_sub(1, Ordering::SeqCst);
         assert!(!p.editing_check_with(|| true, |_| Some(i64::MAX))());
+    }
+
+    #[test]
+    fn unavailable_worker_keeps_sign_out_denial_after_storage_recovers() {
+        let mut p = panel();
+        p.request_sign_out();
+        assert!(execute_available(&mut Err(Error::Storage), Request::SignOut, &p.signing_out).is_err());
+        // Initialization failed: execute and Client::sign_out never run.
+        // A separate storage read may recover and see the old valid lease.
+        assert!(!p.editing_check_with(|| false, |_| Some(i64::MAX))());
+        assert_eq!(p.signing_out.load(Ordering::SeqCst), 1);
     }
 
     #[test]
