@@ -91,6 +91,12 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
         crate::tool_memory::select(app, tool);
         return Ok(json!({"tool": tool}));
     }
+    // Save a Copy and File › Export take the document as it is when asked, before any dialog:
+    // place a pending selection move first so the file holds what is shown (Save and Save As
+    // place it in `write_document`).
+    if id == "file.saveACopy" || id.starts_with("file.export.") {
+        app.place_pending_move()?;
+    }
     if id == "help.checkForUpdates" {
         return crate::updates_ui::check(app, ctx, params);
     }
@@ -348,6 +354,15 @@ pub(crate) fn invoke_unguarded(app: &mut PhotocraftApp, ctx: &egui::Context, id:
             Ok(Value::Null)
         }
         "help.about" => Ok(json!({"dialog": app.ui.open_dialog(DialogKind::About, Default::default())})),
+        // Sign-in and Chibi live in the macOS app's chieOS panel; elsewhere there is none to show.
+        "help.chibi" => {
+            #[cfg(target_os = "macos")]
+            if let Some(panel) = app.services.chieos.as_mut() {
+                panel.open = true;
+                return Ok(Value::Null);
+            }
+            Err("chieOS sign-in is available in the macOS app".into())
+        }
         "help.systemInfo" => {
             let mut fields = serde_json::Map::new();
             fields.insert("systemInfo".into(), json!(true));
@@ -743,6 +758,13 @@ pub fn is_enabled(app: &PhotocraftApp, id: &str) -> bool {
         | "window.panel.minimize"
         | "window.panel.iconic" => !app.session.prefs().workspace_locked,
         "file.open" | "file.exit" | "file.clearRecent" | "file.removeRecent" | "help.about" | "help.systemInfo" | "edit.search" => true,
+        "help.chibi" => {
+            #[cfg(target_os = "macos")]
+            let has_panel = app.services.chieos.is_some();
+            #[cfg(not(target_os = "macos"))]
+            let has_panel = false;
+            has_panel
+        }
         i if i.starts_with("file.openRecent.") => true,
         i if i.starts_with(DOCUMENT_ITEM) => true,
         i if crate::links::url_for(i).is_some() => true,
@@ -1092,14 +1114,20 @@ pub fn menu_items(app: &PhotocraftApp) -> Vec<MenuItem> {
             items.insert(after + 1 + k, it);
         }
     }
+    // Chibi and Account sits with System Info and About, after the separator.
+    if let Some(at) = items.iter().position(|i| i.id == "help.chibi") {
+        let chibi = items.remove(at);
+        let before = items.iter().position(|i| i.id == "help.systemInfo" || i.id == "help.about").unwrap_or(items.len());
+        items.insert(before, chibi);
+    }
     // Keep the update command with the links, ahead of System Info and About.
     if let Some(at) = items.iter().position(|i| i.id == "help.checkForUpdates") {
         let update = items.remove(at);
-        let before = items.iter().position(|i| i.id == "help.systemInfo" || i.id == "help.about").unwrap_or(items.len());
+        let before = items.iter().position(|i| i.id == "help.chibi" || i.id == "help.systemInfo" || i.id == "help.about").unwrap_or(items.len());
         items.insert(before, update);
     }
     // Help: the link items and update check, a separator, then System Info and About.
-    if let Some(at) = items.iter().position(|i| i.id == "help.systemInfo" || i.id == "help.about") {
+    if let Some(at) = items.iter().position(|i| i.id == "help.chibi" || i.id == "help.systemInfo" || i.id == "help.about") {
         items.insert(
             at,
             MenuItem { id: "---".into(), label: "---".into(), path: vec!["Help".into()], shortcut: None, enabled: false, checked: None, color: None },
@@ -2023,7 +2051,7 @@ mod tests {
                 }
                 h.run_steps(3);
             };
-            let open = |h: &Harness<'_, PhotocraftApp>| h.query_by_label_contains("About PhotoCraft").is_some();
+            let open = |h: &Harness<'_, PhotocraftApp>| h.query_by_label_contains("About chieOS Photo").is_some();
             let field_id = egui::Id::unique("help-menu-search").with("field");
             let help = h.get_by_label("Help").rect().center();
             click(&mut h, help);
@@ -2062,7 +2090,7 @@ mod tests {
             h.run_steps(1);
         }
         h.run_steps(3);
-        assert!(h.query_by_label_contains("About PhotoCraft").is_some(), "Help opened");
+        assert!(h.query_by_label_contains("About chieOS Photo").is_some(), "Help opened");
         for c in "DeSelect all".chars() {
             let key = Key::from_name(&c.to_ascii_uppercase().to_string());
             if let Some(key) = key {
@@ -2075,7 +2103,7 @@ mod tests {
             }
         }
         h.run_steps(3);
-        assert!(h.query_by_label_contains("About PhotoCraft").is_some(), "typing keeps Help open");
+        assert!(h.query_by_label_contains("About chieOS Photo").is_some(), "typing keeps Help open");
         let query: String = h.ctx.data(|d| d.get_temp(egui::Id::unique("help-menu-search"))).unwrap_or_default();
         assert_eq!(query, "DeSelect all", "every letter reached the field");
         assert!(h.state().ui.dialogs.is_empty(), "no menu command ran: {:?}", h.state().ui.dialogs);

@@ -1,4 +1,12 @@
-# PhotoCraft app icon
+# chieOS Photo app icon
+
+In the chieOS distribution the shipped icons (`photocraft-1024.png`, `photocraft.icns`,
+`photocraft.ico`, `hicolor/`) are the Chibitek logo, rendered from `docs/brand/chieos-photo.png`
+(terms: `docs/brand/LICENSE-chibitek.txt`). `photocraft.svg` and `photocraft-small.svg` are the
+upstream kitsune drawing, kept only as an SVG import test fixture. Do not run `packaging/icons.sh`
+here: it would re-render the upstream icon. The rest of this file describes the upstream icon.
+
+## Upstream icon
 
 A **nine-tailed kitsune with a brow diamond**: an engraving portrait, seated, looking back at the
 viewer, in the Crafting Apps' owl-template framing (full-bleed field, head and body filling the

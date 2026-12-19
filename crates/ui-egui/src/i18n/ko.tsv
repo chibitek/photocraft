@@ -776,9 +776,9 @@
 	Timeline	타임라인
 	Tool Presets	도구 사전 설정
 	Tools	도구
-	About PhotoCraft	PhotoCraft 정보
-	PhotoCraft Website	PhotoCraft 웹사이트
-	PhotoCraft on GitHub	GitHub의 PhotoCraft
+	About chieOS Photo	chieOS Photo 정보
+	chieOS Photo Website	chieOS Photo 웹사이트
+	chieOS Photo on GitHub	GitHub의 chieOS Photo
 	ArtCraft Website	ArtCraft 웹사이트
 	Join the ArtCraft Discord…	ArtCraft Discord 참여…
 	Report an Issue…	문제 신고…
@@ -848,7 +848,7 @@
 	All Caps	모두 대문자
 	All Slices	모든 분할 영역
 	All User Slices	모든 사용자 분할 영역
-	All shortcuts reset to PhotoCraft defaults.	모든 단축키를 PhotoCraft 기본값으로 초기화했습니다.
+	All shortcuts reset to chieOS Photo defaults.	모든 단축키를 chieOS Photo 기본값으로 초기화했습니다.
 	Alt	Alt
 	Alt-click to define a source point to clone from	Alt 키를 누른 채 클릭하여 복제 원본 지점 지정
 	Always use pressure for opacity	불투명도에 항상 필압 사용
@@ -1356,9 +1356,9 @@
 	Perspective Warp is not active	원근 뒤틀기가 활성화되어 있지 않습니다
 	Perspective Warp: draw planes along the image's perspective, then switch to Warp	원근 뒤틀기: 이미지의 원근에 따라 평면을 그린 다음 뒤틀기로 전환하세요
 	Photo Filter	포토 필터
-	PhotoCraft	PhotoCraft
-	PhotoCraft Manages Colors	PhotoCraft에서 색상 관리
-	PhotoCraft — an open-source, native image editor written in Rust.	PhotoCraft — Rust로 작성된 오픈 소스 네이티브 이미지 편집기.
+	chieOS Photo	chieOS Photo
+	chieOS Photo Manages Colors	chieOS Photo 색상 관리
+	chieOS Photo — an open-source, native image editor written in Rust.	chieOS Photo — Rust로 작성된 오픈 소스 네이티브 이미지 편집기.
 	Pin Depth:	핀 깊이:
 	Pixel Length:	픽셀 길이:
 	Pixels/Centimeter	픽셀/센티미터
@@ -1434,11 +1434,11 @@
 	Import Shortcuts…	단축키 가져오기…
 	Load a keyboard shortcut set saved as .kys	.kys로 저장된 키보드 단축키 세트 불러오기
 	Imported {n} shortcuts from {file}. Click OK to keep them.	{file}에서 단축키 {n}개를 가져왔습니다. 유지하려면 확인을 클릭하세요.
-	{n} commands are not in PhotoCraft.	명령 {n}개는 PhotoCraft에 없습니다.
+	{n} commands are not in chieOS Photo.	명령 {n}개는 chieOS Photo 없습니다.
 	Keyboard shortcuts imported	키보드 단축키를 가져왔습니다
 	Your keyboard shortcut set {set} is in use here: {n} shortcuts differ from the defaults. Edit › Keyboard Shortcuts shows them; Reset All to Defaults undoes this.	키보드 단축키 세트 {set}을(를) 여기서 사용합니다. 단축키 {n}개가 기본값과 다릅니다. 편집 › 키보드 단축키에서 확인할 수 있고, 모두 기본값으로 초기화로 되돌릴 수 있습니다.
 	Import keyboard shortcuts?	키보드 단축키를 가져오시겠습니까?
-	PhotoCraft found your keyboard shortcut set {set} from another image editor on this computer: {n} of its shortcuts differ from PhotoCraft's. Import it?	PhotoCraft가 이 컴퓨터에서 다른 이미지 편집기의 키보드 단축키 세트 {set}을(를) 찾았습니다. 단축키 {n}개가 PhotoCraft와 다릅니다. 가져오시겠습니까?
+	chieOS Photo found your keyboard shortcut set {set} from another image editor on this computer: {n} of its shortcuts differ from chieOS Photo's. Import it?	chieOS Photo 이 컴퓨터에서 다른 이미지 편집기의 키보드 단축키 세트 {set}을(를) 찾았습니다. 단축키 {n}개가 chieOS Photo 다릅니다. 가져오시겠습니까?
 	Edit › Keyboard Shortcuts › Reset All to Defaults undoes an import.	편집 › 키보드 단축키 › 모두 기본값으로 초기화를 누르면 가져오기를 되돌릴 수 있습니다.
 	Don't Import	가져오지 않음
 	The keyboard shortcut set was not imported: {error}	키보드 단축키 세트를 가져오지 못했습니다: {error}
@@ -1665,7 +1665,7 @@
 	Current Tool	현재 도구
 	Custom Shape Tool	사용자 정의 모양 도구
 	Cyans	사이안 계열
-	Default PhotoCraft Size	PhotoCraft 기본 크기
+	Default chieOS Photo Size	chieOS Photo 기본 크기
 	Delete Workspace	작업 영역 삭제
 	Diamond	다이아몬드
 	Dimensions:	치수:
@@ -1776,7 +1776,7 @@
 	Pen Tool	펜 도구
 	Convert Point Tool	기준점 변환 도구
 	Photo	사진
-	PhotoCraft website	PhotoCraft 웹사이트
+	chieOS Photo website	chieOS Photo 웹사이트
 	Picas	파이카
 	Pillow Emboss	쿠션 엠보스
 	Pixel Replacement	픽셀 대체
@@ -2104,7 +2104,7 @@
 	System Info	시스템 정보
 	More panels	추가 패널
 	More documents	추가 문서
-	These settings aren't available in PhotoCraft yet.	이 설정은 아직 PhotoCraft에서 사용할 수 없습니다.
+	These settings aren't available in chieOS Photo yet.	이 설정은 아직 chieOS Photo 사용할 수 없습니다.
 	Graphics	그래픽
 	Reset GPU Backend	GPU 백엔드 초기화
 	Applies at next launch.	다음 실행 시 적용됩니다.
@@ -2235,8 +2235,8 @@
 	Overprint	중복 인쇄
 	Native file drag-and-drop is unavailable	파일 드래그 앤 드롭을 사용할 수 없습니다
 	Native file drag-and-drop is not supported on Wayland yet. Use File › Open, or copy the image in your file manager and paste it with {paste}.	Wayland에서는 아직 파일 드래그 앤 드롭을 지원하지 않습니다. 파일 › 열기를 사용하거나, 파일 관리자에서 이미지를 복사한 뒤 {paste}(으)로 붙여넣으세요.
-	To drop files, start PhotoCraft under XWayland: `{command}`	파일을 끌어다 놓으려면 XWayland에서 PhotoCraft를 실행하세요: `{command}`
-	Or set Preferences › Performance › Linux display server to X11: PhotoCraft then always starts under XWayland.	또는 환경 설정 › 성능 › Linux 디스플레이 서버를 X11로 설정하면 PhotoCraft가 항상 XWayland에서 시작됩니다.
+	To drop files, start chieOS Photo under XWayland: `{command}`	파일을 끌어다 놓으려면 XWayland에서 chieOS Photo 실행하세요: `{command}`
+	Or set Preferences › Performance › Linux display server to X11: chieOS Photo then always starts under XWayland.	또는 환경 설정 › 성능 › Linux 디스플레이 서버를 X11로 설정하면 chieOS Photo 항상 XWayland에서 시작됩니다.
 	Edit › Paste	편집 › 붙여넣기
 	Use File › Open, or paste a copied image with {paste}.	파일 › 열기를 사용하거나, 복사한 이미지를 {paste}(으)로 붙여넣으세요.
 	Invalid {mode} profile	유효하지 않은 {mode} 프로파일
@@ -2252,7 +2252,7 @@
 	Automatic uses GPU acceleration when available and falls back to CPU rendering on errors.	자동 모드는 가능한 경우 GPU 가속을 사용하고 오류가 발생하면 CPU 렌더링으로 전환합니다.
 	Switched to CPU rendering	CPU 렌더링으로 전환했습니다
 	GPU acceleration could not continue. Your documents are unchanged.	GPU 가속을 계속할 수 없습니다. 문서는 변경되지 않았습니다.
-	PhotoCraft is using the CPU image compositor. The window may still use your graphics adapter.	PhotoCraft가 CPU로 이미지를 합성하고 있습니다. 창 표시에는 그래픽 어댑터를 계속 사용할 수 있습니다.
+	chieOS Photo is using the CPU image compositor. The window may still use your graphics adapter.	chieOS Photo CPU로 이미지를 합성하고 있습니다. 창 표시에는 그래픽 어댑터를 계속 사용할 수 있습니다.
 	Retry GPU requires a restart. Save your work first.	GPU를 다시 사용하려면 다시 시작해야 합니다. 먼저 작업을 저장하세요.
 	Retry GPU tries the graphics processor again now.	GPU 다시 사용을 누르면 바로 그래픽 프로세서를 다시 시도합니다.
 	GPU acceleration resumed.	GPU 가속을 다시 사용합니다.
@@ -3124,7 +3124,7 @@ fontWeight	Italic	기울임
 	Color to Alpha…	색상을 알파로…
 	Transparency Threshold	투명도 한계값
 	Opacity Threshold	불투명도 한계값
-	PhotoCraft — Screen Color Picker	PhotoCraft — 화면 색상 선택기
+	chieOS Photo — Screen Color Picker	chieOS Photo — 화면 색상 선택기
 
 	Rasterize svg groups deeper than	이 깊이보다 깊은 SVG 그룹 래스터화
 	0 turns this threshold off; SVG groups nested deeper than 100 levels are always rasterized.	0이면 이 한계값을 끕니다. 100단계보다 깊이 중첩된 SVG 그룹은 항상 래스터화됩니다.
@@ -3423,7 +3423,7 @@ curves	Smooth	매끄럽게
 	{name} (Photoshop)	{name} (Photoshop)
 	{message} ({note})	{message} ({note})
 @plural	Loaded {n} action from {file}|Loaded {n} actions from {file}	{file}에서 액션 {n}개를 불러왔습니다
-@plural	{n} step has no PhotoCraft equivalent yet|{n} steps have no PhotoCraft equivalent yet	{n}개 단계에는 아직 PhotoCraft에 해당하는 기능이 없습니다
+@plural	{n} step has no chieOS Photo equivalent yet|{n} steps have no chieOS Photo equivalent yet	{n}개 단계에는 아직 chieOS Photo 해당하는 기능이 없습니다
 @plural	Saved {n} action to {file}|Saved {n} actions to {file}	{file}에 액션 {n}개를 저장했습니다
 @plural	{n} step with no Photoshop equivalent left out|{n} steps with no Photoshop equivalent left out	Photoshop에 해당하는 기능이 없는 {n}개 단계를 제외했습니다
 
@@ -3464,17 +3464,17 @@ curves	Smooth	매끄럽게
 	Shadow Tint	그림자 색조
 # PhotoCraft release checks.
 	Check for Updates…	업데이트 확인…
-	PhotoCraft Updates	PhotoCraft 업데이트
+	chieOS Photo Updates	chieOS Photo 업데이트
 	Checking for updates…	업데이트 확인 중…
 	Open the release page to choose an installer for your system.	릴리스 페이지에서 시스템에 맞는 설치 프로그램을 선택하세요.
 	Open Download Page	다운로드 페이지 열기
-	PhotoCraft is up to date.	PhotoCraft가 최신 버전입니다.
+	chieOS Photo is up to date.	chieOS Photo 최신 버전입니다.
 	Could not check for updates.	업데이트를 확인할 수 없습니다.
 	Updates have not been checked yet.	아직 업데이트를 확인하지 않았습니다.
 	Check Again	다시 확인
 	Automatically Check for Updates	자동으로 업데이트 확인
 	Installed version: {version}	설치된 버전: {version}
-	PhotoCraft {version} is available.	PhotoCraft {version}을 사용할 수 있습니다.
+	chieOS Photo {version} is available.	chieOS Photo {version}을 사용할 수 있습니다.
 # History panel › History Brush source (#2966)
 	Paints from the History panel's source state	작업 내역 패널의 소스 상태에서 칠합니다
 	Sets the source for the history brush	작업 내역 브러시의 소스를 설정합니다
@@ -3514,12 +3514,12 @@ curves	Smooth	매끄럽게
 	Bicubic Smoother	쌍입방 더 부드럽게
 	Bicubic Sharper	쌍입방 더 선명하게
 	Pasting from other apps is unavailable	다른 앱에서 붙여넣기를 사용할 수 없습니다
-	PhotoCraft can't reach the system clipboard in this session. On Wayland, a Flatpak sandbox hides the protocol that images from other apps are read through.	이 세션에서는 PhotoCraft가 시스템 클립보드에 접근할 수 없습니다. Wayland에서는 Flatpak 샌드박스가 다른 앱의 이미지를 읽는 데 쓰이는 프로토콜을 숨깁니다.
-	To paste from other apps, start PhotoCraft under XWayland: `{command}`	다른 앱에서 붙여넣으려면 XWayland에서 PhotoCraft를 실행하세요: `{command}`
-	Nothing to paste: PhotoCraft can't read the system clipboard here	붙여넣을 내용 없음: 여기서는 PhotoCraft가 시스템 클립보드를 읽을 수 없습니다
+	chieOS Photo can't reach the system clipboard in this session. On Wayland, a Flatpak sandbox hides the protocol that images from other apps are read through.	이 세션에서는 chieOS Photo 시스템 클립보드에 접근할 수 없습니다. Wayland에서는 Flatpak 샌드박스가 다른 앱의 이미지를 읽는 데 쓰이는 프로토콜을 숨깁니다.
+	To paste from other apps, start chieOS Photo under XWayland: `{command}`	다른 앱에서 붙여넣으려면 XWayland에서 chieOS Photo 실행하세요: `{command}`
+	Nothing to paste: chieOS Photo can't read the system clipboard here	붙여넣을 내용 없음: 여기서는 chieOS Photo 시스템 클립보드를 읽을 수 없습니다
 	Delete this set	이 세트 삭제
 	New Set…	새 세트…
-	PhotoCraft Defaults	PhotoCraft 기본값
+	chieOS Photo Defaults	chieOS Photo 기본값
 	Save a list of these shortcuts as a web page	이 단축키 목록을 웹 페이지로 저장
 	Save the changes to this set	이 세트에 변경 사항 저장
 	Save these shortcuts as a .kys file	이 단축키를 .kys 파일로 저장

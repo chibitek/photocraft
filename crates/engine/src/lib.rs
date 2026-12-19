@@ -472,6 +472,12 @@ pub struct CopiedStyle {
 /// or fill layer) is known only when they run.
 pub const PRECHECKED: &[&str] = &["layer.new.layer", "layer.new.group", "layer.new.groupFromLayers", "layer.new.layerFromBackground"];
 
+/// chieOS editing check: true while a verified offline lease allows editing.
+pub type EditingCheck = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Message shown when editing is refused for lack of verified chieOS access.
+pub const EDITING_LOCKED: &str = "Sign in to verify editing access. Local save and export remain available.";
+
 #[derive(Default)]
 pub struct Session {
     docs: Vec<DocState>,
@@ -533,6 +539,10 @@ pub struct Session {
     /// the same check a top-level request sees. `None` runs everything, which is what a local
     /// UI and `photocraft-cli run` do.
     pub authorize: Option<fn(&str, &serde_json::Value) -> Result<()>>,
+    /// chieOS editing access (see [`Session::set_editing_check`]). `None` allows editing, which
+    /// is what the CLI, tests and headless sessions do. Open, save, export and autosave recovery
+    /// never consult it, so unsaved work can always be kept.
+    editing_check: Option<EditingCheck>,
     /// A further route for File › Print when neither `lp` nor a CUPS server over IPP is
     /// reachable (the XDG Print portal in a Flatpak); see `print_cmds::Spooler`.
     pub print_spooler: Option<print_cmds::Spooler>,
@@ -874,8 +884,34 @@ impl Session {
         Some(r)
     }
 
+    /// Install the chieOS editing check. Every document change (edits, undo, redo, History
+    /// steps, variables) asks it first and is refused with a read-only message when it says no.
+    pub fn set_editing_check(&mut self, check: Option<EditingCheck>) {
+        self.editing_check = check;
+    }
+
+    /// Refuse a document change when chieOS editing access is not verified.
+    pub(crate) fn require_editing_access(&self) -> Result<()> {
+        match &self.editing_check {
+            Some(check) if !check() => Err(EngineError::Other(EDITING_LOCKED.to_string())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Run `f` with the editing gate lifted. Only for placing a selection move that was already
+    /// made while access was verified (`select.float` itself is gated), so saving without access
+    /// writes the work exactly as shown instead of losing it. The check is restored even if `f`
+    /// panics.
+    pub(crate) fn with_editing_gate_lifted<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let check = self.editing_check.take();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self)));
+        self.editing_check = check;
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
     /// Apply an undoable edit to the active document.
     pub fn edit<R>(&mut self, label: &str, f: impl FnOnce(&mut Document, &mut Option<LayerId>) -> Result<R>) -> Result<R> {
+        self.require_editing_access()?;
         // Every mutation path (linked-file refresh, transform, place) re-renders smart objects
         // through this entry; the requesting session's authority must reach those renders.
         let _authorization = crate::jobs::render_authorization_scope(self.authorize);
@@ -1044,7 +1080,8 @@ impl Session {
 
     pub fn undo(&mut self) -> bool {
         // A background job is computing from the current state: it must not move under it.
-        if self.active_job().is_some() {
+        // Without chieOS editing access the document must not change, whichever command steps.
+        if self.active_job().is_some() || self.require_editing_access().is_err() {
             return false;
         }
         let Some(st) = self.active_mut() else { return false };
@@ -1082,7 +1119,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> bool {
-        if self.active_job().is_some() {
+        if self.active_job().is_some() || self.require_editing_access().is_err() {
             return false;
         }
         let Some(st) = self.active_mut() else { return false };
@@ -1151,6 +1188,8 @@ pub(crate) fn fix_selection(st: &mut DocState) {
     }
 }
 
+#[cfg(test)]
+mod editing_gate_tests;
 #[cfg(test)]
 mod fill_layer_mode_tests;
 #[cfg(test)]

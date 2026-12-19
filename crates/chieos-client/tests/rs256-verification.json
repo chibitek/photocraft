@@ -1,0 +1,22 @@
+{
+  "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6ImNoaWVvcy1sZWFzZStqd3QiLCJraWQiOiJnZW5lcmF0ZWQtdGVzdC1rZXkifQ.eyJpc3MiOiJhdXRoLmNoaWJpdGVrLmNvbSIsInR5cCI6ImNoaWVvcy1sZWFzZStqd3QiLCJhdWQiOiJjaGllb3M6Y2hpZW9zLXBkZiIsImlhdCI6MTAwLCJleHAiOjIwMH0.PkOa4icsQV_m1_5FPUOV2Qh2muAdOyrfcJcS8mUcN_aA6yMHnJYFFEZ0Su7kPZJIw9ETrjIFPj94EvBKT8CBLPbAOg3rJsXzIVRcmpW9T35ugxN58-rbLGqpd2eIHeBEMbKYui74w_C1T6_AL7YbxPc8CfZo1HEQX1EYrFd1T9dRLvWdvAnPurd59AP3U5pfLJ4ZhrmtXfVrLG4-Lpm2zCEDbTAfs1Dm5Uiqx8ggve3fTwbhH-WYcZMXQhos6tHyl_07BykKlHMYX0m95wjmx9azzu4hw4_NYcEzUFM5WSahrQ19w7LEeciZbjh5CHWtO35M3mjyzKXTAI7FNRh9UQ",
+  "claims": {
+    "iss": "auth.chibitek.com",
+    "typ": "chieos-lease+jwt",
+    "aud": "chieos:chieos-pdf",
+    "iat": 100,
+    "exp": 200
+  },
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "kid": "generated-test-key",
+        "alg": "RS256",
+        "use": "sig",
+        "n": "uYLsKZAe4PG9-QtDP5aLSSrLe1Y7jqAq2g4GDZFMJwr7YGoVj2MznkY5B_aVOoB6wr_Jp4aEDdtfIbS8fwIZcSFhVovz6WwhZrWH7nQBngXnPVIyeVKv2-p53mEge98izvIYMJne6ZK61Y7_UQ86Crl238NViG6k1E8vwKiAH91frZtskHF2qBDmvt_TRJzwZUS0d4n36hxLUlbjVwd1BS_VwQnLnsYe7_AtNXPAMqZHjR7b6aywx-JZed_ODmmBUxN8f96jhZU5rXNYiv2zIpsOZXdrViuKZWzUbh3Nq1wplsdDXMco0QRHQ97cI4FW3efOkB-yL0jRgUr7uho3Pw",
+        "e": "AQAB"
+      }
+    ]
+  }
+}
